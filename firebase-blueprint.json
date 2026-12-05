@@ -1,0 +1,329 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile isolated to the owning authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "defaultHouseholdId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "Household": {
+      "title": "Household",
+      "description": "Root isolated household workspace containing configuration and currency defaults.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "currency": { "type": "string", "enum": ["NGN", "USD", "GBP", "EUR"] },
+        "dateFormat": { "type": "string", "enum": ["DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD"] },
+        "language": { "type": "string", "maxLength": 20 },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "accentColor": { "type": "string", "enum": ["moss", "slate", "ochre", "plum"] },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "budgetAlertThresholds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "currency", "ownerId", "createdAt", "updatedAt"]
+    },
+    "HouseholdMember": {
+      "title": "HouseholdMember",
+      "description": "Membership record assigning role and granular permissions within a household.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["admin", "member", "staff"] },
+        "permissions": { "type": "object" },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "invitedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "permissions", "status", "createdAt", "updatedAt"]
+    },
+    "HouseholdInvite": {
+      "title": "HouseholdInvite",
+      "description": "Invitation allowing a family member or household staff account to join a household with pre-assigned role.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "householdId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "householdName": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "enum": ["member", "staff"] },
+        "permissions": { "type": "object" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "revoked"] },
+        "invitedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "householdId", "householdName", "email", "role", "permissions", "status", "invitedBy", "createdAt", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Tracked kitchen product with stock thresholds, pricing, and expiry status.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 60 },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 30 },
+        "minStockLevel": { "type": "number" },
+        "purchasePrice": { "type": "number" },
+        "estimatedValue": { "type": "number" },
+        "purchaseDate": { "type": "string", "maxLength": 32 },
+        "expiryDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["available", "running_low", "out_of_stock", "expiring_soon", "expired"] },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "barcode": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedByName": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "quantity", "unit", "minStockLevel", "purchasePrice", "estimatedValue", "status", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "InventoryHistoryEntry": {
+      "title": "InventoryHistoryEntry",
+      "description": "Audit trail of kitchen inventory additions, quantity adjustments, restocks, and missing reports.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 120 },
+        "action": { "type": "string", "enum": ["added", "removed", "quantity_changed", "marked_missing", "restocked", "edited"] },
+        "delta": { "type": "number" },
+        "previousQty": { "type": "number" },
+        "newQty": { "type": "number" },
+        "performedBy": { "type": "string", "maxLength": 128 },
+        "performedByName": { "type": "string", "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productId", "productName", "action", "performedBy", "performedByName", "createdAt"]
+    },
+    "ScanSession": {
+      "title": "ScanSession",
+      "description": "AI kitchen scanner session capturing detected, uncertain, and confirmed missing products.",
+      "type": "object",
+      "properties": {
+        "scannedBy": { "type": "string", "maxLength": 128 },
+        "scannedByName": { "type": "string", "maxLength": 100 },
+        "scannedByRole": { "type": "string", "enum": ["admin", "member", "staff"] },
+        "mode": { "type": "string", "enum": ["camera", "upload", "barcode", "manual"] },
+        "summary": { "type": "string", "maxLength": 600 },
+        "detectedItems": { "type": "array" },
+        "partiallyHidden": { "type": "array" },
+        "uncertainItems": { "type": "array" },
+        "suspectedMissing": { "type": "array" },
+        "confirmedMissing": { "type": "array" },
+        "status": { "type": "string", "enum": ["pending_confirmation", "confirmed", "manual_fallback"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["scannedBy", "scannedByName", "scannedByRole", "mode", "summary", "status", "createdAt", "updatedAt"]
+    },
+    "ShoppingListItem": {
+      "title": "ShoppingListItem",
+      "description": "Item queued for household purchase, linked to inventory and budget transactions on checkout.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 60 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "requiredQuantity": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 30 },
+        "estimatedPrice": { "type": "number" },
+        "actualPrice": { "type": "number" },
+        "priority": { "type": "string", "enum": ["urgent", "high", "normal"] },
+        "status": { "type": "string", "enum": ["pending", "purchased", "unavailable"] },
+        "addedBy": { "type": "string", "maxLength": 128 },
+        "addedByName": { "type": "string", "maxLength": 100 },
+        "source": { "type": "string", "enum": ["scanner", "inventory", "manual"] },
+        "inventoryItemId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "purchasedBy": { "type": "string", "maxLength": 128 },
+        "purchasedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "requiredQuantity", "unit", "estimatedPrice", "priority", "status", "addedBy", "addedByName", "source", "createdAt", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Household income or expense record restricted strictly to non-staff authorized users.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "amount": { "type": "number" },
+        "type": { "type": "string", "enum": ["income", "expense"] },
+        "category": { "type": "string", "maxLength": 60 },
+        "date": { "type": "string", "maxLength": 32 },
+        "paymentMethod": { "type": "string", "maxLength": 50 },
+        "description": { "type": "string", "maxLength": 500 },
+        "receiptRef": { "type": "string", "maxLength": 300 },
+        "relatedShoppingItemId": { "type": "string", "maxLength": 128 },
+        "recordedBy": { "type": "string", "maxLength": 128 },
+        "recordedByName": { "type": "string", "maxLength": 100 },
+        "auditTrail": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "amount", "type", "category", "date", "paymentMethod", "recordedBy", "recordedByName", "createdAt", "updatedAt"]
+    },
+    "Budget": {
+      "title": "Budget",
+      "description": "Household spending limit across a category or period, restricted to non-staff users.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "amount": { "type": "number" },
+        "period": { "type": "string", "enum": ["daily", "weekly", "monthly", "custom"] },
+        "category": { "type": "string", "maxLength": 60 },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "endDate": { "type": "string", "maxLength": 32 },
+        "alertThresholds": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "amount", "period", "category", "startDate", "endDate", "createdBy", "createdAt", "updatedAt"]
+    },
+    "RecurringPayment": {
+      "title": "RecurringPayment",
+      "description": "Scheduled recurring household bill or income entry with deduplication period tracking.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "amount": { "type": "number" },
+        "type": { "type": "string", "enum": ["income", "expense"] },
+        "category": { "type": "string", "maxLength": 60 },
+        "frequency": { "type": "string", "enum": ["daily", "weekly", "monthly", "yearly"] },
+        "nextDueDate": { "type": "string", "maxLength": 32 },
+        "lastGeneratedPeriod": { "type": "string", "maxLength": 32 },
+        "paymentMethod": { "type": "string", "maxLength": 50 },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "amount", "type", "category", "frequency", "nextDueDate", "isActive", "createdBy", "createdAt", "updatedAt"]
+    },
+    "SavingsGoal": {
+      "title": "SavingsGoal",
+      "description": "Family savings target with contribution and withdrawal history.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetAmount": { "type": "number" },
+        "currentAmount": { "type": "number" },
+        "targetDate": { "type": "string", "maxLength": 32 },
+        "description": { "type": "string", "maxLength": 400 },
+        "contributions": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "targetAmount", "currentAmount", "targetDate", "createdBy", "createdAt", "updatedAt"]
+    },
+    "HouseholdNotification": {
+      "title": "HouseholdNotification",
+      "description": "Role-scoped household notification record.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 140 },
+        "message": { "type": "string", "maxLength": 400 },
+        "type": { "type": "string", "enum": ["low_stock", "missing", "expiry", "budget", "recurring", "savings", "activity"] },
+        "targetRole": { "type": "string", "enum": ["all", "non_staff", "admin"] },
+        "readBy": { "type": "array" },
+        "actionView": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "type", "targetRole", "readBy", "createdAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable household audit log separating financial entries from operational kitchen entries.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 100 },
+        "actorRole": { "type": "string", "enum": ["admin", "member", "staff"] },
+        "action": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "enum": ["inventory", "scanner", "shopping", "finance", "family", "settings"] },
+        "summary": { "type": "string", "maxLength": 300 },
+        "isFinancial": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "actorRole", "action", "category", "summary", "isFinancial", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user profile document."
+    },
+    "/invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/HouseholdInvite" },
+      "description": "Household membership invitations scoped by recipient email or issuing admin."
+    },
+    "/households/{householdId}": {
+      "schema": { "$ref": "#/entities/Household" },
+      "description": "Household root configuration document."
+    },
+    "/households/{householdId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/HouseholdMember" },
+      "description": "Household membership and RBAC permissions."
+    },
+    "/households/{householdId}/inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Kitchen inventory items."
+    },
+    "/households/{householdId}/inventoryHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/InventoryHistoryEntry" },
+      "description": "Kitchen inventory change audit log."
+    },
+    "/households/{householdId}/scans/{scanId}": {
+      "schema": { "$ref": "#/entities/ScanSession" },
+      "description": "AI Kitchen Scanner sessions and confirmation records."
+    },
+    "/households/{householdId}/shoppingList/{itemId}": {
+      "schema": { "$ref": "#/entities/ShoppingListItem" },
+      "description": "Household shopping list items."
+    },
+    "/households/{householdId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Household financial transactions (non-staff only)."
+    },
+    "/households/{householdId}/budgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/Budget" },
+      "description": "Household budgets (non-staff only)."
+    },
+    "/households/{householdId}/recurringPayments/{recurringId}": {
+      "schema": { "$ref": "#/entities/RecurringPayment" },
+      "description": "Household recurring bills and income (non-staff only)."
+    },
+    "/households/{householdId}/savingsGoals/{goalId}": {
+      "schema": { "$ref": "#/entities/SavingsGoal" },
+      "description": "Household savings goals (non-staff only)."
+    },
+    "/households/{householdId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/HouseholdNotification" },
+      "description": "Role-filtered household notifications."
+    },
+    "/households/{householdId}/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Household activity log."
+    }
+  }
+}

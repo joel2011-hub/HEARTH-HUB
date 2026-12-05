@@ -1,0 +1,6 @@
+{
+  "name": "HomeBase",
+  "description": "Smart Kitchen Inventory, AI Missing-Item Scanner & Household Financial Operating System",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

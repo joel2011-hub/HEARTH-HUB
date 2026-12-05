@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+
+// Static & structural security rule verification matching security_spec.md invariants
+test('firestore.rules includes default-deny catch-all and rules_version 2', () => {
+  const rules = fs.readFileSync('firestore.rules', 'utf8');
+  assert.match(rules, /rules_version = '2';/);
+  assert.match(rules, /match \/\{document=\*\*\} \{\s*allow read, write: if false;\s*\}/);
+});
+
+test('firestore.rules isolates staff from all financial collections', () => {
+  const rules = fs.readFileSync('firestore.rules', 'utf8');
+  for (const col of ['transactions', 'budgets', 'recurringPayments', 'savingsGoals']) {
+    assert.match(rules, new RegExp(`match \\/${col}\\/`), `Missing match block for ${col}`);
+  }
+  assert.match(rules, /!isStaff\(householdId\)\s*\|\|\s*incoming\(\)\.isFinancial == false/);
+  assert.match(rules, /isStaff\(householdId\) && existing\(\)\.targetRole == 'all'/);
+});
+
+test('firestore.rules enforces email verification, path ID validation, and request.time timestamps', () => {
+  const rules = fs.readFileSync('firestore.rules', 'utf8');
+  assert.match(rules, /request\.auth\.token\.email_verified == true/);
+  assert.match(rules, /isValidId\(/);
+  assert.match(rules, /incoming\(\)\.createdAt == request\.time/);
+});

@@ -1,0 +1,601 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSuperAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'joelndri137@gmail.com';
+    }
+
+    function memberPath(hid, uid) {
+      return /databases/$(database)/documents/households/$(hid)/members/$(uid);
+    }
+
+    function isHouseholdMember(hid) {
+      return isVerifiedUser() && exists(memberPath(hid, request.auth.uid));
+    }
+
+    function getMember(hid) {
+      return get(memberPath(hid, request.auth.uid)).data;
+    }
+
+    function isActiveMember(hid) {
+      return isHouseholdMember(hid) && getMember(hid).status == 'active';
+    }
+
+    function isHouseholdAdmin(hid) {
+      return isActiveMember(hid) && getMember(hid).role == 'admin';
+    }
+
+    function isNonStaff(hid) {
+      return isActiveMember(hid) && getMember(hid).role in ['admin', 'member'];
+    }
+
+    function isStaff(hid) {
+      return isActiveMember(hid) && getMember(hid).role == 'staff';
+    }
+
+    function hasMemberPerm(hid, perm) {
+      return isActiveMember(hid) && (
+        getMember(hid).role == 'admin' ||
+        (getMember(hid).role == 'member' && getMember(hid).permissions[perm] == true)
+      );
+    }
+
+    function isValidPermissionsMap(p) {
+      return p is map &&
+        p.keys().hasAll(['viewInventory', 'editInventory', 'useScanner', 'manageShopping', 'recordExpenses', 'viewBudgets', 'manageSavings']) &&
+        p.keys().hasOnly(['viewInventory', 'editInventory', 'useScanner', 'manageShopping', 'recordExpenses', 'viewBudgets', 'manageSavings']) &&
+        p.viewInventory is bool &&
+        p.editInventory is bool &&
+        p.useScanner is bool &&
+        p.manageShopping is bool &&
+        p.recordExpenses is bool &&
+        p.viewBudgets is bool &&
+        p.manageSavings is bool;
+    }
+
+    function inviteDoc(invId) {
+      return get(/databases/$(database)/documents/invites/$(invId)).data;
+    }
+
+    function isValidInviteAcceptance(hid, data) {
+      return ('invitedBy' in data) &&
+        isValidId(data.invitedBy) &&
+        exists(/databases/$(database)/documents/invites/$(data.invitedBy)) &&
+        inviteDoc(data.invitedBy).householdId == hid &&
+        inviteDoc(data.invitedBy).email == request.auth.token.email &&
+        inviteDoc(data.invitedBy).role == data.role &&
+        inviteDoc(data.invitedBy).status in ['pending', 'accepted'];
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'defaultHouseholdId', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == request.auth.uid && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        (!('defaultHouseholdId' in data) || (data.defaultHouseholdId is string && data.defaultHouseholdId.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHousehold(data) {
+      return data.keys().hasAll(['id', 'name', 'currency', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'currency', 'dateFormat', 'language', 'theme', 'accentColor', 'ownerId', 'budgetAlertThresholds', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.currency in ['NGN', 'USD', 'GBP', 'EUR'] &&
+        (!('dateFormat' in data) || data.dateFormat in ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD']) &&
+        (!('language' in data) || (data.language is string && data.language.size() <= 20)) &&
+        (!('theme' in data) || data.theme in ['light', 'dark']) &&
+        (!('accentColor' in data) || data.accentColor in ['moss', 'slate', 'ochre', 'plum']) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        (!('budgetAlertThresholds' in data) || (data.budgetAlertThresholds is list && data.budgetAlertThresholds.size() <= 6 && (data.budgetAlertThresholds.size() == 0 || data.budgetAlertThresholds[0] is number))) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'permissions', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'permissions', 'status', 'invitedBy', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.role in ['admin', 'member', 'staff'] &&
+        isValidPermissionsMap(data.permissions) &&
+        data.status in ['active', 'suspended'] &&
+        (!('invitedBy' in data) || (data.invitedBy is string && data.invitedBy.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInvite(data) {
+      return data.keys().hasAll(['id', 'householdId', 'householdName', 'email', 'role', 'permissions', 'status', 'invitedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'householdId', 'householdName', 'email', 'displayName', 'role', 'permissions', 'status', 'invitedBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.householdId) &&
+        data.householdName is string && data.householdName.size() >= 1 && data.householdName.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100)) &&
+        data.role in ['member', 'staff'] &&
+        isValidPermissionsMap(data.permissions) &&
+        data.status in ['pending', 'accepted', 'revoked'] &&
+        data.invitedBy is string && data.invitedBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInventoryItem(data) {
+      return data.keys().hasAll(['name', 'category', 'quantity', 'unit', 'minStockLevel', 'purchasePrice', 'estimatedValue', 'status', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'category', 'quantity', 'unit', 'minStockLevel', 'purchasePrice', 'estimatedValue', 'purchaseDate', 'expiryDate', 'status', 'imageUrl', 'barcode', 'notes', 'updatedBy', 'updatedByName', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.quantity is number && data.quantity >= 0 &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
+        data.minStockLevel is number && data.minStockLevel >= 0 &&
+        data.purchasePrice is number && data.purchasePrice >= 0 &&
+        data.estimatedValue is number && data.estimatedValue >= 0 &&
+        (!('purchaseDate' in data) || (data.purchaseDate is string && data.purchaseDate.size() <= 32)) &&
+        (!('expiryDate' in data) || (data.expiryDate is string && data.expiryDate.size() <= 32)) &&
+        data.status in ['available', 'running_low', 'out_of_stock', 'expiring_soon', 'expired'] &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
+        (!('barcode' in data) || (data.barcode is string && data.barcode.size() <= 64)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        data.updatedBy is string && data.updatedBy.size() <= 128 &&
+        (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 100)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInventoryHistory(data) {
+      return data.keys().hasAll(['productId', 'productName', 'action', 'performedBy', 'performedByName', 'createdAt']) &&
+        data.keys().hasOnly(['productId', 'productName', 'action', 'delta', 'previousQty', 'newQty', 'performedBy', 'performedByName', 'notes', 'createdAt']) &&
+        data.productId is string && data.productId.size() <= 128 &&
+        data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
+        data.action in ['added', 'removed', 'quantity_changed', 'marked_missing', 'restocked', 'edited'] &&
+        (!('delta' in data) || data.delta is number) &&
+        (!('previousQty' in data) || data.previousQty is number) &&
+        (!('newQty' in data) || data.newQty is number) &&
+        data.performedBy is string && data.performedBy == request.auth.uid && data.performedBy.size() <= 128 &&
+        data.performedByName is string && data.performedByName.size() <= 100 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidScanSession(data) {
+      return data.keys().hasAll(['scannedBy', 'scannedByName', 'scannedByRole', 'mode', 'summary', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['scannedBy', 'scannedByName', 'scannedByRole', 'mode', 'summary', 'detectedItems', 'partiallyHidden', 'uncertainItems', 'suspectedMissing', 'confirmedMissing', 'status', 'createdAt', 'updatedAt']) &&
+        data.scannedBy is string && data.scannedBy.size() <= 128 &&
+        data.scannedByName is string && data.scannedByName.size() <= 100 &&
+        data.scannedByRole in ['admin', 'member', 'staff'] &&
+        data.mode in ['camera', 'upload', 'barcode', 'manual'] &&
+        data.summary is string && data.summary.size() <= 600 &&
+        (!('detectedItems' in data) || (data.detectedItems is list && data.detectedItems.size() <= 50)) &&
+        (!('partiallyHidden' in data) || (data.partiallyHidden is list && data.partiallyHidden.size() <= 50)) &&
+        (!('uncertainItems' in data) || (data.uncertainItems is list && data.uncertainItems.size() <= 50)) &&
+        (!('suspectedMissing' in data) || (data.suspectedMissing is list && data.suspectedMissing.size() <= 50)) &&
+        (!('confirmedMissing' in data) || (data.confirmedMissing is list && data.confirmedMissing.size() <= 50)) &&
+        data.status in ['pending_confirmation', 'confirmed', 'manual_fallback'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidShoppingItem(data) {
+      return data.keys().hasAll(['name', 'category', 'requiredQuantity', 'unit', 'estimatedPrice', 'priority', 'status', 'addedBy', 'addedByName', 'source', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'category', 'imageUrl', 'requiredQuantity', 'unit', 'estimatedPrice', 'actualPrice', 'priority', 'status', 'addedBy', 'addedByName', 'source', 'inventoryItemId', 'notes', 'purchasedBy', 'purchasedAt', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
+        data.requiredQuantity is number && data.requiredQuantity > 0 &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
+        data.estimatedPrice is number && data.estimatedPrice >= 0 &&
+        (!('actualPrice' in data) || (data.actualPrice is number && data.actualPrice >= 0)) &&
+        data.priority in ['urgent', 'high', 'normal'] &&
+        data.status in ['pending', 'purchased', 'unavailable'] &&
+        data.addedBy is string && data.addedBy.size() <= 128 &&
+        data.addedByName is string && data.addedByName.size() <= 100 &&
+        data.source in ['scanner', 'inventory', 'manual'] &&
+        (!('inventoryItemId' in data) || (data.inventoryItemId is string && data.inventoryItemId.size() <= 128)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 400)) &&
+        (!('purchasedBy' in data) || (data.purchasedBy is string && data.purchasedBy.size() <= 128)) &&
+        (!('purchasedAt' in data) || (data.purchasedAt is string && data.purchasedAt.size() <= 40)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll(['title', 'amount', 'type', 'category', 'date', 'paymentMethod', 'recordedBy', 'recordedByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'amount', 'type', 'category', 'date', 'paymentMethod', 'description', 'receiptRef', 'relatedShoppingItemId', 'recordedBy', 'recordedByName', 'auditTrail', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.amount is number && data.amount >= 0 &&
+        data.type in ['income', 'expense'] &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.date is string && data.date.size() >= 4 && data.date.size() <= 32 &&
+        data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 50 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
+        (!('receiptRef' in data) || (data.receiptRef is string && data.receiptRef.size() <= 300)) &&
+        (!('relatedShoppingItemId' in data) || (data.relatedShoppingItemId is string && data.relatedShoppingItemId.size() <= 128)) &&
+        data.recordedBy is string && data.recordedBy.size() <= 128 &&
+        data.recordedByName is string && data.recordedByName.size() <= 100 &&
+        (!('auditTrail' in data) || (data.auditTrail is list && data.auditTrail.size() <= 20)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBudget(data) {
+      return data.keys().hasAll(['name', 'amount', 'period', 'category', 'startDate', 'endDate', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'amount', 'period', 'category', 'startDate', 'endDate', 'alertThresholds', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.amount is number && data.amount > 0 &&
+        data.period in ['daily', 'weekly', 'monthly', 'custom'] &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.startDate is string && data.startDate.size() <= 32 &&
+        data.endDate is string && data.endDate.size() <= 32 &&
+        (!('alertThresholds' in data) || (data.alertThresholds is list && data.alertThresholds.size() <= 6 && (data.alertThresholds.size() == 0 || data.alertThresholds[0] is number))) &&
+        data.createdBy is string && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRecurringPayment(data) {
+      return data.keys().hasAll(['title', 'amount', 'type', 'category', 'frequency', 'nextDueDate', 'isActive', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'amount', 'type', 'category', 'frequency', 'nextDueDate', 'lastGeneratedPeriod', 'paymentMethod', 'isActive', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.amount is number && data.amount > 0 &&
+        data.type in ['income', 'expense'] &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.frequency in ['daily', 'weekly', 'monthly', 'yearly'] &&
+        data.nextDueDate is string && data.nextDueDate.size() <= 32 &&
+        (!('lastGeneratedPeriod' in data) || (data.lastGeneratedPeriod is string && data.lastGeneratedPeriod.size() <= 32)) &&
+        (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 50)) &&
+        data.isActive is bool &&
+        data.createdBy is string && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSavingsGoal(data) {
+      return data.keys().hasAll(['name', 'targetAmount', 'currentAmount', 'targetDate', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'targetAmount', 'currentAmount', 'targetDate', 'description', 'contributions', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.targetAmount is number && data.targetAmount > 0 &&
+        data.currentAmount is number && data.currentAmount >= 0 &&
+        data.targetDate is string && data.targetDate.size() <= 32 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+        (!('contributions' in data) || (data.contributions is list && data.contributions.size() <= 50)) &&
+        data.createdBy is string && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['title', 'message', 'type', 'targetRole', 'readBy', 'createdAt']) &&
+        data.keys().hasOnly(['title', 'message', 'type', 'targetRole', 'readBy', 'actionView', 'createdAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 400 &&
+        data.type in ['low_stock', 'missing', 'expiry', 'budget', 'recurring', 'savings', 'activity'] &&
+        data.targetRole in ['all', 'non_staff', 'admin'] &&
+        data.readBy is list && data.readBy.size() <= 30 &&
+        (!('actionView' in data) || (data.actionView is string && data.actionView.size() <= 40)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action', 'category', 'summary', 'isFinancial', 'createdAt']) &&
+        data.keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'category', 'summary', 'isFinancial', 'createdAt']) &&
+        data.actorUid is string && data.actorUid == request.auth.uid && data.actorUid.size() <= 128 &&
+        data.actorName is string && data.actorName.size() <= 100 &&
+        data.actorRole in ['admin', 'member', 'staff'] &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+        data.category in ['inventory', 'scanner', 'shopping', 'finance', 'family', 'settings'] &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300 &&
+        data.isFinancial is bool &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Private User Profiles (PII Isolated)
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (request.auth.uid == userId || isSuperAdmin());
+      allow list: if false;
+      allow create: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'defaultHouseholdId', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Invitations
+    match /invites/{inviteId} {
+      allow get: if isVerifiedUser() && isValidId(inviteId) &&
+        (existing().email == request.auth.token.email || isHouseholdAdmin(existing().householdId));
+      allow list: if isVerifiedUser() &&
+        (existing().email == request.auth.token.email || isHouseholdAdmin(existing().householdId));
+      allow create: if isVerifiedUser() && isValidId(inviteId) &&
+        isValidInvite(incoming()) &&
+        isHouseholdAdmin(incoming().householdId) &&
+        incoming().invitedBy == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() && isValidId(inviteId) &&
+        isValidInvite(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().householdId == existing().householdId &&
+        incoming().email == existing().email &&
+        incoming().role == existing().role &&
+        incoming().invitedBy == existing().invitedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (existing().email == request.auth.token.email && existing().status == 'pending' && incoming().status == 'accepted' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (isHouseholdAdmin(existing().householdId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'permissions', 'displayName', 'updatedAt']))
+        );
+      allow delete: if isVerifiedUser() && isValidId(inviteId) && isHouseholdAdmin(existing().householdId);
+    }
+
+    // Households Root
+    match /households/{householdId} {
+      allow get: if isValidId(householdId) && (isActiveMember(householdId) || isSuperAdmin());
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(householdId) &&
+        isValidHousehold(incoming()) &&
+        incoming().id == householdId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(householdId) && isHouseholdAdmin(householdId) &&
+        isValidHousehold(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'currency', 'dateFormat', 'language', 'theme', 'accentColor', 'budgetAlertThresholds', 'updatedAt']);
+      allow delete: if isValidId(householdId) && isHouseholdAdmin(householdId) && existing().ownerId == request.auth.uid;
+
+      // Members Subcollection
+      match /members/{memberId} {
+        allow get: if isValidId(householdId) && isValidId(memberId) &&
+          (request.auth.uid == memberId || isNonStaff(householdId) || isSuperAdmin());
+        allow list: if isNonStaff(householdId);
+        allow create: if isVerifiedUser() && isValidId(householdId) && isValidId(memberId) &&
+          isValidMember(incoming()) &&
+          incoming().uid == memberId &&
+          incoming().createdAt == request.time && incoming().updatedAt == request.time && (
+            (memberId == request.auth.uid && incoming().role == 'admin' &&
+              get(/databases/$(database)/documents/households/$(householdId)).data.ownerId == request.auth.uid) ||
+            isHouseholdAdmin(householdId) ||
+            (memberId == request.auth.uid && incoming().role in ['member', 'staff'] &&
+              incoming().email == request.auth.token.email &&
+              isValidInviteAcceptance(householdId, incoming()))
+          );
+        allow update: if isValidId(householdId) && isValidId(memberId) && isHouseholdAdmin(householdId) &&
+          isValidMember(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'permissions', 'status', 'updatedAt']);
+        allow delete: if isValidId(householdId) && isValidId(memberId) && isHouseholdAdmin(householdId) && memberId != request.auth.uid;
+      }
+
+      // Kitchen Inventory
+      match /inventory/{itemId} {
+        allow get: if isValidId(householdId) && isValidId(itemId) && isActiveMember(householdId);
+        allow list: if isActiveMember(householdId);
+        allow create: if isValidId(householdId) && isValidId(itemId) &&
+          hasMemberPerm(householdId, 'editInventory') &&
+          isValidInventoryItem(incoming()) &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(householdId) && isValidId(itemId) &&
+          isValidInventoryItem(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().updatedBy == request.auth.uid && (
+            (hasMemberPerm(householdId, 'editInventory') &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'quantity', 'unit', 'minStockLevel', 'purchasePrice', 'estimatedValue', 'purchaseDate', 'expiryDate', 'status', 'imageUrl', 'barcode', 'notes', 'updatedBy', 'updatedByName', 'updatedAt'])) ||
+            (isStaff(householdId) && incoming().status == 'out_of_stock' && incoming().quantity == 0 &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'status', 'updatedBy', 'updatedByName', 'updatedAt']))
+          );
+        allow delete: if isValidId(householdId) && isValidId(itemId) && hasMemberPerm(householdId, 'editInventory');
+      }
+
+      // Inventory History
+      match /inventoryHistory/{historyId} {
+        allow get: if isValidId(householdId) && isValidId(historyId) && isNonStaff(householdId);
+        allow list: if isNonStaff(householdId);
+        allow create: if isValidId(householdId) && isValidId(historyId) &&
+          isActiveMember(householdId) &&
+          isValidInventoryHistory(incoming()) &&
+          incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // AI Scanner Sessions
+      match /scans/{scanId} {
+        allow get: if isValidId(householdId) && isValidId(scanId) &&
+          (isNonStaff(householdId) || (isStaff(householdId) && existing().scannedBy == request.auth.uid));
+        allow list: if isNonStaff(householdId) || (isStaff(householdId) && existing().scannedBy == request.auth.uid);
+        allow create: if isValidId(householdId) && isValidId(scanId) &&
+          (isStaff(householdId) || hasMemberPerm(householdId, 'useScanner')) &&
+          isValidScanSession(incoming()) &&
+          incoming().scannedBy == request.auth.uid &&
+          incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(householdId) && isValidId(scanId) &&
+          isValidScanSession(incoming()) &&
+          incoming().scannedBy == existing().scannedBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          existing().status != 'confirmed' && (
+            (isHouseholdAdmin(householdId) || (existing().scannedBy == request.auth.uid && (isStaff(householdId) || hasMemberPerm(householdId, 'useScanner')))) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['confirmedMissing', 'status', 'updatedAt'])
+          );
+        allow delete: if isValidId(householdId) && isValidId(scanId) && isHouseholdAdmin(householdId);
+      }
+
+      // Shopping List
+      match /shoppingList/{itemId} {
+        allow get: if isValidId(householdId) && isValidId(itemId) && isActiveMember(householdId);
+        allow list: if isActiveMember(householdId);
+        allow create: if isValidId(householdId) && isValidId(itemId) &&
+          (isStaff(householdId) || hasMemberPerm(householdId, 'manageShopping')) &&
+          isValidShoppingItem(incoming()) &&
+          incoming().addedBy == request.auth.uid &&
+          incoming().status == 'pending' &&
+          incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(householdId) && isValidId(itemId) &&
+          isValidShoppingItem(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().addedBy == existing().addedBy &&
+          incoming().updatedAt == request.time && (
+            (hasMemberPerm(householdId, 'manageShopping') &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'imageUrl', 'requiredQuantity', 'unit', 'estimatedPrice', 'actualPrice', 'priority', 'status', 'notes', 'purchasedBy', 'purchasedAt', 'updatedAt'])) ||
+            (isStaff(householdId) && existing().status == 'pending' && incoming().status == 'pending' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['requiredQuantity', 'priority', 'notes', 'updatedAt']))
+          );
+        allow delete: if isValidId(householdId) && isValidId(itemId) && hasMemberPerm(householdId, 'manageShopping');
+      }
+
+      // FINANCIAL COLLECTIONS: STRICTLY NON-STAFF ONLY
+      match /transactions/{txId} {
+        allow get: if isValidId(householdId) && isValidId(txId) && hasMemberPerm(householdId, 'viewBudgets');
+        allow list: if hasMemberPerm(householdId, 'viewBudgets');
+        allow create: if isValidId(householdId) && isValidId(txId) &&
+          hasMemberPerm(householdId, 'recordExpenses') &&
+          isValidTransaction(incoming()) &&
+          incoming().recordedBy == request.auth.uid &&
+          incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(householdId) && isValidId(txId) &&
+          hasMemberPerm(householdId, 'recordExpenses') &&
+          isValidTransaction(incoming()) &&
+          incoming().recordedBy == existing().recordedBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'amount', 'type', 'category', 'date', 'paymentMethod', 'description', 'receiptRef', 'auditTrail', 'updatedAt']);
+        allow delete: if isValidId(householdId) && isValidId(txId) && isHouseholdAdmin(householdId);
+      }
+
+      match /budgets/{budgetId} {
+        allow get: if isValidId(householdId) && isValidId(budgetId) && hasMemberPerm(householdId, 'viewBudgets');
+        allow list: if hasMemberPerm(householdId, 'viewBudgets');
+        allow create: if isValidId(householdId) && isValidId(budgetId) &&
+          isHouseholdAdmin(householdId) &&
+          isValidBudget(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(householdId) && isValidId(budgetId) &&
+          isHouseholdAdmin(householdId) &&
+          isValidBudget(incoming()) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'amount', 'period', 'category', 'startDate', 'endDate', 'alertThresholds', 'updatedAt']);
+        allow delete: if isValidId(householdId) && isValidId(budgetId) && isHouseholdAdmin(householdId);
+      }
+
+      match /recurringPayments/{recurringId} {
+        allow get: if isValidId(householdId) && isValidId(recurringId) && hasMemberPerm(householdId, 'viewBudgets');
+        allow list: if hasMemberPerm(householdId, 'viewBudgets');
+        allow create: if isValidId(householdId) && isValidId(recurringId) &&
+          hasMemberPerm(householdId, 'recordExpenses') &&
+          isValidRecurringPayment(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(householdId) && isValidId(recurringId) &&
+          hasMemberPerm(householdId, 'recordExpenses') &&
+          isValidRecurringPayment(incoming()) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'amount', 'type', 'category', 'frequency', 'nextDueDate', 'lastGeneratedPeriod', 'paymentMethod', 'isActive', 'updatedAt']);
+        allow delete: if isValidId(householdId) && isValidId(recurringId) && isHouseholdAdmin(householdId);
+      }
+
+      match /savingsGoals/{goalId} {
+        allow get: if isValidId(householdId) && isValidId(goalId) &&
+          (hasMemberPerm(householdId, 'viewBudgets') || hasMemberPerm(householdId, 'manageSavings'));
+        allow list: if hasMemberPerm(householdId, 'viewBudgets') || hasMemberPerm(householdId, 'manageSavings');
+        allow create: if isValidId(householdId) && isValidId(goalId) &&
+          hasMemberPerm(householdId, 'manageSavings') &&
+          isValidSavingsGoal(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(householdId) && isValidId(goalId) &&
+          hasMemberPerm(householdId, 'manageSavings') &&
+          isValidSavingsGoal(incoming()) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'targetAmount', 'currentAmount', 'targetDate', 'description', 'contributions', 'updatedAt']);
+        allow delete: if isValidId(householdId) && isValidId(goalId) && isHouseholdAdmin(householdId);
+      }
+
+      // Notifications
+      match /notifications/{notifId} {
+        allow get: if isValidId(householdId) && isValidId(notifId) && (
+          isHouseholdAdmin(householdId) ||
+          (isNonStaff(householdId) && existing().targetRole in ['all', 'non_staff']) ||
+          (isStaff(householdId) && existing().targetRole == 'all')
+        );
+        allow list: if isHouseholdAdmin(householdId) ||
+          (isNonStaff(householdId) && existing().targetRole in ['all', 'non_staff']) ||
+          (isStaff(householdId) && existing().targetRole == 'all');
+        allow create: if isValidId(householdId) && isValidId(notifId) &&
+          isActiveMember(householdId) &&
+          isValidNotification(incoming()) &&
+          incoming().createdAt == request.time &&
+          (!isStaff(householdId) || incoming().targetRole == 'all');
+        allow update: if isValidId(householdId) && isValidId(notifId) &&
+          isActiveMember(householdId) &&
+          isValidNotification(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['readBy']);
+        allow delete: if isValidId(householdId) && isValidId(notifId) && isHouseholdAdmin(householdId);
+      }
+
+      // Activity Logs
+      match /activityLogs/{logId} {
+        allow get: if isValidId(householdId) && isValidId(logId) &&
+          (isNonStaff(householdId) || (isStaff(householdId) && existing().isFinancial == false));
+        allow list: if isNonStaff(householdId) || (isStaff(householdId) && existing().isFinancial == false);
+        allow create: if isValidId(householdId) && isValidId(logId) &&
+          isActiveMember(householdId) &&
+          isValidActivityLog(incoming()) &&
+          (!isStaff(householdId) || incoming().isFinancial == false) &&
+          incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+  }
+}

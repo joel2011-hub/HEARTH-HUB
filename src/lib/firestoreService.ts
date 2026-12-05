@@ -1,0 +1,624 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from './firebase';
+import type {
+  ActivityLog,
+  Budget,
+  Household,
+  HouseholdInvite,
+  HouseholdMember,
+  HouseholdNotification,
+  InventoryHistoryEntry,
+  InventoryItem,
+  MemberPermissions,
+  RecurringPayment,
+  SavingsGoal,
+  ScanSession,
+  ShoppingListItem,
+  Transaction,
+  UserRole,
+} from '../types/homebase';
+import { DEFAULT_PERMISSIONS_BY_ROLE } from '../types/homebase';
+
+export function makeSafeId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 10);
+  const ts = Date.now().toString(36);
+  return `${prefix}-${ts}-${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+export async function ensureUserProfile(user: {
+  uid: string;
+  email: string;
+  displayName: string;
+}): Promise<string | undefined> {
+  const path = `users/${user.uid}`;
+  try {
+    const ref = doc(db, 'users', user.uid);
+    const snap = await getDocs(query(collection(db, 'households'), where('ownerId', '==', user.uid), limit(1)));
+    const ownedHid = snap.empty ? undefined : snap.docs[0].id;
+    // Check existing user profile via getDocs-free single doc creation/update
+    const { getDoc } = await import('firebase/firestore');
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      const data = existing.data();
+      return (data.defaultHouseholdId as string | undefined) ?? ownedHid;
+    }
+    await setDoc(ref, {
+      uid: user.uid,
+      email: user.email,
+      displayName: user.displayName.slice(0, 100) || 'Household User',
+      ...(ownedHid ? { defaultHouseholdId: ownedHid } : {}),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return ownedHid;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function checkPendingInvites(email: string): Promise<HouseholdInvite[]> {
+  const path = 'invites';
+  try {
+    const q = query(
+      collection(db, 'invites'),
+      where('email', '==', email.toLowerCase()),
+      where('status', '==', 'pending'),
+      limit(10)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as HouseholdInvite);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function acceptHouseholdInvite(
+  invite: HouseholdInvite,
+  user: { uid: string; email: string; displayName: string }
+): Promise<void> {
+  const path = `households/${invite.householdId}/members/${user.uid}`;
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'households', invite.householdId, 'members', user.uid), {
+      uid: user.uid,
+      email: user.email.toLowerCase(),
+      displayName: user.displayName.slice(0, 100) || invite.displayName || 'Member',
+      role: invite.role,
+      permissions: invite.permissions,
+      status: 'active',
+      invitedBy: invite.id,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'invites', invite.id), {
+      status: 'accepted',
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'users', user.uid), {
+      defaultHouseholdId: invite.householdId,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function createHouseholdCloud(params: {
+  user: { uid: string; email: string; displayName: string };
+  household: Household;
+  starterInventory: InventoryItem[];
+  initialBudget?: Budget;
+}): Promise<void> {
+  const { user, household, starterInventory, initialBudget } = params;
+  const path = `households/${household.id}`;
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'households', household.id), {
+      id: household.id,
+      name: household.name.slice(0, 100),
+      currency: household.currency,
+      dateFormat: household.dateFormat,
+      language: household.language,
+      theme: household.theme,
+      accentColor: household.accentColor,
+      ownerId: user.uid,
+      budgetAlertThresholds: household.budgetAlertThresholds,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'households', household.id, 'members', user.uid), {
+      uid: user.uid,
+      email: user.email.toLowerCase(),
+      displayName: user.displayName.slice(0, 100),
+      role: 'admin',
+      permissions: DEFAULT_PERMISSIONS_BY_ROLE.admin,
+      status: 'active',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.update(doc(db, 'users', user.uid), {
+      defaultHouseholdId: household.id,
+      updatedAt: serverTimestamp(),
+    });
+
+    for (const item of starterInventory.slice(0, 10)) {
+      batch.set(doc(db, 'households', household.id, 'inventory', item.id), {
+        name: item.name,
+        category: item.category,
+        quantity: item.quantity,
+        unit: item.unit,
+        minStockLevel: item.minStockLevel,
+        purchasePrice: item.purchasePrice,
+        estimatedValue: item.estimatedValue,
+        ...(item.purchaseDate ? { purchaseDate: item.purchaseDate } : {}),
+        ...(item.expiryDate ? { expiryDate: item.expiryDate } : {}),
+        status: item.status,
+        ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
+        ...(item.notes ? { notes: item.notes } : {}),
+        updatedBy: user.uid,
+        updatedByName: user.displayName,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (initialBudget) {
+      batch.set(doc(db, 'households', household.id, 'budgets', initialBudget.id), {
+        name: initialBudget.name,
+        amount: initialBudget.amount,
+        period: initialBudget.period,
+        category: initialBudget.category,
+        startDate: initialBudget.startDate,
+        endDate: initialBudget.endDate,
+        alertThresholds: initialBudget.alertThresholds,
+        createdBy: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateHouseholdCloud(
+  householdId: string,
+  updates: Partial<Pick<Household, 'name' | 'currency' | 'dateFormat' | 'language' | 'theme' | 'accentColor' | 'budgetAlertThresholds'>>
+): Promise<void> {
+  const path = `households/${householdId}`;
+  try {
+    await updateDoc(doc(db, 'households', householdId), {
+      ...updates,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function upsertInventoryCloud(
+  householdId: string,
+  item: InventoryItem,
+  isNew: boolean
+): Promise<void> {
+  const path = `households/${householdId}/inventory/${item.id}`;
+  try {
+    const payload = {
+      name: item.name.slice(0, 120),
+      category: item.category.slice(0, 60),
+      quantity: item.quantity,
+      unit: item.unit.slice(0, 30),
+      minStockLevel: item.minStockLevel,
+      purchasePrice: item.purchasePrice,
+      estimatedValue: item.estimatedValue,
+      ...(item.purchaseDate ? { purchaseDate: item.purchaseDate } : {}),
+      ...(item.expiryDate ? { expiryDate: item.expiryDate } : {}),
+      status: item.status,
+      ...(item.imageUrl ? { imageUrl: item.imageUrl.slice(0, 500) } : {}),
+      ...(item.barcode ? { barcode: item.barcode.slice(0, 64) } : {}),
+      ...(item.notes ? { notes: item.notes.slice(0, 500) } : {}),
+      updatedBy: item.updatedBy,
+      updatedByName: (item.updatedByName || 'Member').slice(0, 100),
+      updatedAt: serverTimestamp(),
+    };
+    if (isNew) {
+      await setDoc(doc(db, 'households', householdId, 'inventory', item.id), {
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(doc(db, 'households', householdId, 'inventory', item.id), payload);
+    }
+  } catch (err) {
+    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteInventoryCloud(householdId: string, itemId: string): Promise<void> {
+  const path = `households/${householdId}/inventory/${itemId}`;
+  try {
+    await deleteDoc(doc(db, 'households', householdId, 'inventory', itemId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function addInventoryHistoryCloud(householdId: string, entry: InventoryHistoryEntry): Promise<void> {
+  const path = `households/${householdId}/inventoryHistory/${entry.id}`;
+  try {
+    await setDoc(doc(db, 'households', householdId, 'inventoryHistory', entry.id), {
+      productId: entry.productId,
+      productName: entry.productName.slice(0, 120),
+      action: entry.action,
+      ...(typeof entry.delta === 'number' ? { delta: entry.delta } : {}),
+      ...(typeof entry.previousQty === 'number' ? { previousQty: entry.previousQty } : {}),
+      ...(typeof entry.newQty === 'number' ? { newQty: entry.newQty } : {}),
+      performedBy: entry.performedBy,
+      performedByName: entry.performedByName.slice(0, 100),
+      ...(entry.notes ? { notes: entry.notes.slice(0, 300) } : {}),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function saveScanSessionCloud(householdId: string, scan: ScanSession, isNew: boolean): Promise<void> {
+  const path = `households/${householdId}/scans/${scan.id}`;
+  try {
+    if (isNew) {
+      await setDoc(doc(db, 'households', householdId, 'scans', scan.id), {
+        scannedBy: scan.scannedBy,
+        scannedByName: scan.scannedByName.slice(0, 100),
+        scannedByRole: scan.scannedByRole,
+        mode: scan.mode,
+        summary: scan.summary.slice(0, 600),
+        detectedItems: scan.detectedItems.slice(0, 50),
+        partiallyHidden: scan.partiallyHidden.slice(0, 50),
+        uncertainItems: scan.uncertainItems.slice(0, 50),
+        suspectedMissing: scan.suspectedMissing.slice(0, 50),
+        confirmedMissing: scan.confirmedMissing.slice(0, 50),
+        status: scan.status,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(doc(db, 'households', householdId, 'scans', scan.id), {
+        confirmedMissing: scan.confirmedMissing.slice(0, 50),
+        status: scan.status,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function upsertShoppingItemCloud(
+  householdId: string,
+  item: ShoppingListItem,
+  isNew: boolean
+): Promise<void> {
+  const path = `households/${householdId}/shoppingList/${item.id}`;
+  try {
+    if (isNew) {
+      await setDoc(doc(db, 'households', householdId, 'shoppingList', item.id), {
+        name: item.name.slice(0, 120),
+        category: item.category.slice(0, 60),
+        ...(item.imageUrl ? { imageUrl: item.imageUrl.slice(0, 500) } : {}),
+        requiredQuantity: item.requiredQuantity,
+        unit: item.unit.slice(0, 30),
+        estimatedPrice: item.estimatedPrice,
+        priority: item.priority,
+        status: item.status,
+        addedBy: item.addedBy,
+        addedByName: item.addedByName.slice(0, 100),
+        source: item.source,
+        ...(item.inventoryItemId ? { inventoryItemId: item.inventoryItemId } : {}),
+        ...(item.notes ? { notes: item.notes.slice(0, 400) } : {}),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(doc(db, 'households', householdId, 'shoppingList', item.id), {
+        requiredQuantity: item.requiredQuantity,
+        estimatedPrice: item.estimatedPrice,
+        ...(typeof item.actualPrice === 'number' ? { actualPrice: item.actualPrice } : {}),
+        priority: item.priority,
+        status: item.status,
+        ...(item.notes ? { notes: item.notes.slice(0, 400) } : {}),
+        ...(item.purchasedBy ? { purchasedBy: item.purchasedBy } : {}),
+        ...(item.purchasedAt ? { purchasedAt: item.purchasedAt } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteShoppingItemCloud(householdId: string, itemId: string): Promise<void> {
+  const path = `households/${householdId}/shoppingList/${itemId}`;
+  try {
+    await deleteDoc(doc(db, 'households', householdId, 'shoppingList', itemId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function upsertTransactionCloud(
+  householdId: string,
+  tx: Transaction,
+  isNew: boolean
+): Promise<void> {
+  const path = `households/${householdId}/transactions/${tx.id}`;
+  try {
+    if (isNew) {
+      await setDoc(doc(db, 'households', householdId, 'transactions', tx.id), {
+        title: tx.title.slice(0, 140),
+        amount: tx.amount,
+        type: tx.type,
+        category: tx.category.slice(0, 60),
+        date: tx.date,
+        paymentMethod: tx.paymentMethod.slice(0, 50),
+        ...(tx.description ? { description: tx.description.slice(0, 500) } : {}),
+        ...(tx.receiptRef ? { receiptRef: tx.receiptRef.slice(0, 300) } : {}),
+        ...(tx.relatedShoppingItemId ? { relatedShoppingItemId: tx.relatedShoppingItemId } : {}),
+        recordedBy: tx.recordedBy,
+        recordedByName: tx.recordedByName.slice(0, 100),
+        auditTrail: (tx.auditTrail || []).slice(0, 20),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(doc(db, 'households', householdId, 'transactions', tx.id), {
+        title: tx.title.slice(0, 140),
+        amount: tx.amount,
+        type: tx.type,
+        category: tx.category.slice(0, 60),
+        date: tx.date,
+        paymentMethod: tx.paymentMethod.slice(0, 50),
+        ...(tx.description ? { description: tx.description.slice(0, 500) } : {}),
+        ...(tx.receiptRef ? { receiptRef: tx.receiptRef.slice(0, 300) } : {}),
+        auditTrail: (tx.auditTrail || []).slice(0, 20),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteTransactionCloud(householdId: string, txId: string): Promise<void> {
+  const path = `households/${householdId}/transactions/${txId}`;
+  try {
+    await deleteDoc(doc(db, 'households', householdId, 'transactions', txId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function upsertBudgetCloud(householdId: string, budget: Budget, isNew: boolean): Promise<void> {
+  const path = `households/${householdId}/budgets/${budget.id}`;
+  try {
+    if (isNew) {
+      await setDoc(doc(db, 'households', householdId, 'budgets', budget.id), {
+        name: budget.name.slice(0, 100),
+        amount: budget.amount,
+        period: budget.period,
+        category: budget.category.slice(0, 60),
+        startDate: budget.startDate,
+        endDate: budget.endDate,
+        alertThresholds: budget.alertThresholds.slice(0, 6),
+        createdBy: budget.createdBy,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(doc(db, 'households', householdId, 'budgets', budget.id), {
+        name: budget.name.slice(0, 100),
+        amount: budget.amount,
+        period: budget.period,
+        category: budget.category.slice(0, 60),
+        startDate: budget.startDate,
+        endDate: budget.endDate,
+        alertThresholds: budget.alertThresholds.slice(0, 6),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteBudgetCloud(householdId: string, budgetId: string): Promise<void> {
+  const path = `households/${householdId}/budgets/${budgetId}`;
+  try {
+    await deleteDoc(doc(db, 'households', householdId, 'budgets', budgetId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function upsertRecurringCloud(
+  householdId: string,
+  rec: RecurringPayment,
+  isNew: boolean
+): Promise<void> {
+  const path = `households/${householdId}/recurringPayments/${rec.id}`;
+  try {
+    if (isNew) {
+      await setDoc(doc(db, 'households', householdId, 'recurringPayments', rec.id), {
+        title: rec.title.slice(0, 120),
+        amount: rec.amount,
+        type: rec.type,
+        category: rec.category.slice(0, 60),
+        frequency: rec.frequency,
+        nextDueDate: rec.nextDueDate,
+        ...(rec.lastGeneratedPeriod ? { lastGeneratedPeriod: rec.lastGeneratedPeriod } : {}),
+        ...(rec.paymentMethod ? { paymentMethod: rec.paymentMethod } : {}),
+        isActive: rec.isActive,
+        createdBy: rec.createdBy,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(doc(db, 'households', householdId, 'recurringPayments', rec.id), {
+        title: rec.title.slice(0, 120),
+        amount: rec.amount,
+        type: rec.type,
+        category: rec.category.slice(0, 60),
+        frequency: rec.frequency,
+        nextDueDate: rec.nextDueDate,
+        ...(rec.lastGeneratedPeriod ? { lastGeneratedPeriod: rec.lastGeneratedPeriod } : {}),
+        ...(rec.paymentMethod ? { paymentMethod: rec.paymentMethod } : {}),
+        isActive: rec.isActive,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function upsertSavingsGoalCloud(
+  householdId: string,
+  goal: SavingsGoal,
+  isNew: boolean
+): Promise<void> {
+  const path = `households/${householdId}/savingsGoals/${goal.id}`;
+  try {
+    if (isNew) {
+      await setDoc(doc(db, 'households', householdId, 'savingsGoals', goal.id), {
+        name: goal.name.slice(0, 120),
+        targetAmount: goal.targetAmount,
+        currentAmount: goal.currentAmount,
+        targetDate: goal.targetDate,
+        ...(goal.description ? { description: goal.description.slice(0, 400) } : {}),
+        contributions: goal.contributions.slice(-50),
+        createdBy: goal.createdBy,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(doc(db, 'households', householdId, 'savingsGoals', goal.id), {
+        name: goal.name.slice(0, 120),
+        targetAmount: goal.targetAmount,
+        currentAmount: goal.currentAmount,
+        targetDate: goal.targetDate,
+        ...(goal.description ? { description: goal.description.slice(0, 400) } : {}),
+        contributions: goal.contributions.slice(-50),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function createInviteCloud(invite: HouseholdInvite): Promise<void> {
+  const path = `invites/${invite.id}`;
+  try {
+    await setDoc(doc(db, 'invites', invite.id), {
+      id: invite.id,
+      householdId: invite.householdId,
+      householdName: invite.householdName.slice(0, 100),
+      email: invite.email.toLowerCase().slice(0, 200),
+      ...(invite.displayName ? { displayName: invite.displayName.slice(0, 100) } : {}),
+      role: invite.role,
+      permissions: invite.permissions,
+      status: 'pending',
+      invitedBy: invite.invitedBy,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateMemberRoleCloud(
+  householdId: string,
+  memberId: string,
+  updates: { role: UserRole; permissions: MemberPermissions; status: 'active' | 'suspended'; displayName?: string }
+): Promise<void> {
+  const path = `households/${householdId}/members/${memberId}`;
+  try {
+    await updateDoc(doc(db, 'households', householdId, 'members', memberId), {
+      ...updates,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function addNotificationCloud(
+  householdId: string,
+  notif: HouseholdNotification
+): Promise<void> {
+  const path = `households/${householdId}/notifications/${notif.id}`;
+  try {
+    await setDoc(doc(db, 'households', householdId, 'notifications', notif.id), {
+      title: notif.title.slice(0, 140),
+      message: notif.message.slice(0, 400),
+      type: notif.type,
+      targetRole: notif.targetRole,
+      readBy: notif.readBy.slice(0, 30),
+      ...(notif.actionView ? { actionView: notif.actionView } : {}),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function markNotificationReadCloud(
+  householdId: string,
+  notifId: string,
+  readBy: string[]
+): Promise<void> {
+  const path = `households/${householdId}/notifications/${notifId}`;
+  try {
+    await updateDoc(doc(db, 'households', householdId, 'notifications', notifId), {
+      readBy: readBy.slice(0, 30),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function addActivityLogCloud(householdId: string, log: ActivityLog): Promise<void> {
+  const path = `households/${householdId}/activityLogs/${log.id}`;
+  try {
+    await setDoc(doc(db, 'households', householdId, 'activityLogs', log.id), {
+      actorUid: log.actorUid,
+      actorName: log.actorName.slice(0, 100),
+      actorRole: log.actorRole,
+      action: log.action.slice(0, 80),
+      category: log.category,
+      summary: log.summary.slice(0, 300),
+      isFinancial: log.isFinancial,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}

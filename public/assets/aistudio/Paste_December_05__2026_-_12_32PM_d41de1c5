@@ -1,0 +1,1081 @@
+# PROJECT: HOMEBASE
+## The Ultimate Smart Kitchen, Household Inventory & Family Budget Management Platform
+
+Build a fully functional, premium-quality household management application called **HomeBase**.
+
+HomeBase is an intelligent household management platform designed to help families manage their kitchen inventory, monitor household supplies, identify missing products, organize shopping lists, manage household expenses, track budgets, and coordinate household responsibilities.
+
+The application must be developed as both:
+- A fully responsive website.
+- A mobile application with an excellent mobile-first experience.
+
+The application will be used by an entire family, including administrators, family members, and household staff.
+
+This is not simply a shopping-list application. It is a complete household operating system that combines intelligent kitchen inventory management with a powerful personal and household finance platform.
+
+---
+
+# 1. CORE DESIGN PHILOSOPHY
+
+Create an interface that feels like a professionally designed premium application.
+
+The design must be:
+- Beautiful and modern.
+- Minimalist but feature-rich.
+- Smooth, fluid and animated.
+- Extremely easy to understand.
+- Consistent across every screen.
+- Responsive on mobile, tablet and desktop.
+
+Avoid robotic-looking layouts, generic dashboard templates, excessive boxes, unnecessary borders, and overcrowded interfaces.
+
+Use a sophisticated visual identity with:
+- Soft neutral backgrounds.
+- Warm off-white surfaces.
+- Elegant dark text.
+- Subtle green accents.
+- Carefully selected complementary colors.
+- Soft shadows.
+- Beautiful typography.
+- Rounded corners.
+- Subtle gradients.
+- Beautiful icons.
+- Consistent spacing.
+
+Use a premium typography system with clear differences between headings, descriptions, labels and numerical information.
+
+## Liquid interface and animations
+
+Implement a fluid, polished interface throughout the application.
+
+Include:
+- Smooth page transitions.
+- Animated navigation.
+- Fluid dropdown menus.
+- Subtle hover effects.
+- Beautiful button interactions.
+- Animated progress indicators.
+- Smooth modal appearances.
+- Loading skeletons.
+- Animated charts.
+- Smooth expanding and collapsing sections.
+- Subtle card transitions.
+- Interactive inventory indicators.
+- Animated success and confirmation messages.
+
+Animations must feel natural and lightweight. Do not sacrifice performance for visual effects.
+
+Use micro-interactions to make the application feel alive without making it distracting.
+
+## Custom buttons
+
+Create a consistent custom button system.
+
+Buttons must have:
+- Carefully designed shapes.
+- Consistent padding.
+- Rounded corners.
+- Smooth hover states.
+- Press animations.
+- Clear visual hierarchy.
+- Loading states.
+- Disabled states.
+- Success feedback.
+
+Primary actions should be immediately recognizable.
+
+Do not use default-looking buttons from a component library without customizing them.
+
+---
+
+# 2. APPLICATION STRUCTURE
+
+Create the following main navigation sections:
+
+1. Overview
+2. Kitchen Inventory
+3. AI Scanner
+4. Shopping List
+5. Household Budget
+6. Transactions
+7. Financial Reports
+8. Savings Goals
+9. Notifications
+10. Family Management
+11. Settings
+
+Use a beautiful sidebar on desktop and a polished bottom navigation or mobile navigation drawer on phones.
+
+The navigation must be intuitive and consistent.
+
+Only include kitchen inventory and kitchen-related household supplies. Do not create separate room-management systems or sections for bedrooms, bathrooms, living rooms, or other rooms.
+
+Do not include freezers as a separate inventory feature. The application is specifically designed around kitchen management.
+
+---
+
+# 3. HOME DASHBOARD
+
+Create an intelligent dashboard that gives the family an immediate understanding of the household situation.
+
+The dashboard should display:
+
+## Inventory overview
+- Total tracked kitchen products.
+- Products currently available.
+- Products running low.
+- Missing products.
+- Recently scanned products.
+- Recently updated inventory.
+- Items that need attention.
+
+## Financial overview
+- Total household budget.
+- Total money spent.
+- Remaining budget.
+- Monthly expenses.
+- Weekly expenses.
+- Recent transactions.
+- Spending by category.
+- Upcoming recurring payments.
+
+## Shopping overview
+- Number of missing products.
+- Number of products in the shopping list.
+- Estimated shopping cost.
+- Recently added shopping items.
+
+## Smart insights
+
+Display intelligent insights such as:
+- "Your cooking oil is running low."
+- "You are spending more on groceries this week."
+- "Your household grocery budget is almost exhausted."
+- "You have added 5 missing products to your shopping list."
+- "You are within your monthly household budget."
+
+Insights must be based on actual application data, not random generated statements.
+
+Allow users to customize which dashboard widgets they see.
+
+---
+
+# 4. KITCHEN INVENTORY MANAGEMENT
+
+Build a complete kitchen inventory management system.
+
+The inventory must allow the family to track products currently available in the kitchen.
+
+Organize products into categories such as:
+
+- Rice and grains.
+- Pasta and noodles.
+- Cooking oils.
+- Seasonings and spices.
+- Canned foods.
+- Beverages.
+- Dairy products.
+- Bread and bakery.
+- Fruits.
+- Vegetables.
+- Meat and fish.
+- Snacks.
+- Breakfast products.
+- Cleaning supplies.
+- Kitchen essentials.
+- Other kitchen supplies.
+
+## Every inventory item must support:
+
+- Product name.
+- Product image.
+- Category.
+- Quantity.
+- Unit of measurement.
+- Purchase price.
+- Current estimated value.
+- Purchase date.
+- Expiry date, where applicable.
+- Minimum stock level.
+- Stock status.
+- Date last updated.
+- Notes.
+
+Users should be able to:
+- Add products manually.
+- Edit products.
+- Remove products.
+- Increase quantities.
+- Decrease quantities.
+- Mark products as unavailable.
+- View product history.
+- Search for products.
+- Filter by category.
+- Sort by name, quantity or expiry date.
+
+## Inventory status system
+
+Automatically classify products as:
+
+- Available.
+- Running low.
+- Out of stock.
+- Expiring soon.
+- Expired.
+
+The application must automatically update these statuses when inventory information changes.
+
+Do not mark products as missing simply because they have not been scanned recently. Missing means the user or authorized scanner has confirmed that the product is unavailable.
+
+## Inventory history
+
+Maintain a history of:
+- Products added.
+- Products removed.
+- Quantity changes.
+- Products marked missing.
+- Products restocked.
+- Changes made by each household member.
+
+Include dates and the identity of the person who performed each action.
+
+---
+
+# 5. AI KITCHEN SCANNER
+
+This is one of the most important features of HomeBase.
+
+Build an intelligent camera-based scanning system that allows authorized household staff and family members to identify missing kitchen products.
+
+## How scanning works
+
+1. The authorized user opens the AI Scanner.
+2. The application activates the device camera.
+3. The user scans or photographs the relevant kitchen inventory.
+4. The AI analyzes the supplied image.
+5. It compares recognizable products with the existing inventory.
+6. It identifies products that appear to be missing or unavailable.
+7. It displays the suspected missing products.
+8. The user reviews the results.
+9. The user confirms the missing products.
+10. Confirmed products are automatically added to the shopping list.
+
+## Important scanning rules
+
+The scanner must not pretend to know what is inside the kitchen without receiving information.
+
+It must use:
+- Camera images.
+- User confirmation.
+- Existing inventory records.
+- Barcode scanning where supported.
+- Manual corrections.
+
+The AI must distinguish between:
+- A product that is clearly visible.
+- A product that cannot be identified.
+- A product that may be partially hidden.
+- A product that appears to be missing.
+
+Never automatically declare an item missing solely because it is not visible in one photograph.
+
+Provide confidence indicators and request confirmation when recognition is uncertain.
+
+## Scanner interface
+
+Create a beautiful camera interface with:
+- Camera preview.
+- Capture button.
+- Image upload option.
+- Scanning animation.
+- Analysis progress indicator.
+- Detected product list.
+- Missing product suggestions.
+- Confirmation buttons.
+
+## Scanner result
+
+After scanning, display a report containing:
+
+- Detected products.
+- Products already recorded.
+- Suspected missing products.
+- Products requiring confirmation.
+- Products successfully added to the shopping list.
+
+The scanner should primarily identify and register missing items rather than independently managing the entire inventory.
+
+---
+
+# 6. MAID / HOUSEHOLD STAFF ACCESS
+
+Create a dedicated role called **Household Staff**.
+
+The administrator must be able to invite household staff and assign this role.
+
+The staff interface must be extremely simple and easy to understand.
+
+## Staff permissions
+
+Household staff should ONLY be able to:
+
+- Open the AI Scanner.
+- Take kitchen inventory photographs.
+- Upload kitchen photographs.
+- Scan products.
+- Review AI-identified missing products.
+- Confirm missing products.
+- Add confirmed missing products to the shopping list.
+- View their own scanning history.
+
+Staff must NOT be able to:
+
+- Access the household financial dashboard.
+- View household income.
+- View budgets.
+- View transactions.
+- View savings goals.
+- Edit financial information.
+- Change administrator settings.
+- Manage family accounts.
+- Delete the household inventory.
+- Change permissions.
+
+Staff should not be able to add arbitrary products as available inventory unless the administrator explicitly grants that permission.
+
+## Staff dashboard
+
+Create a separate, simplified dashboard containing:
+
+- Scan Kitchen button.
+- Upload Photograph button.
+- Recently identified missing products.
+- Items awaiting confirmation.
+- Previously completed scans.
+- Scan activity history.
+
+Every action must be recorded with the staff account and timestamp.
+
+The staff member should never see financial information.
+
+---
+
+# 7. SHOPPING LIST MANAGEMENT
+
+Create an intelligent shopping list that connects directly to the kitchen inventory and AI scanner.
+
+Whenever a missing product is confirmed, automatically add it to the shopping list.
+
+## Shopping list functionality
+
+Each item should contain:
+- Product name.
+- Category.
+- Image.
+- Required quantity.
+- Estimated price.
+- Priority.
+- Date added.
+- Added by.
+- Shopping status.
+
+Allow users to:
+- Add products manually.
+- Edit quantities.
+- Remove items.
+- Mark items as purchased.
+- Mark items as unavailable.
+- Organize items by category.
+- Search and filter items.
+- Sort by priority.
+- Add notes.
+
+## Shopping workflow
+
+When a product is purchased:
+
+1. Mark it as purchased.
+2. Record its actual purchase price.
+3. Record its quantity.
+4. Record the purchase date.
+5. Update kitchen inventory.
+6. Create or link a household transaction.
+7. Update the remaining household budget.
+
+Prevent duplicate products from unnecessarily appearing multiple times.
+
+If an existing shopping-list item is identified again, update its quantity or flag it for review.
+
+Include a shopping summary showing:
+- Total items.
+- Purchased items.
+- Remaining items.
+- Estimated total cost.
+- Actual shopping cost.
+
+---
+
+# 8. COMPLETE POCKETBUDGET-STYLE FINANCIAL MANAGEMENT
+
+Integrate a full household financial management system directly into HomeBase.
+
+Do not create a separate application or external financial dashboard.
+
+All financial functionality must be native to HomeBase and connected to the kitchen inventory and shopping system.
+
+The financial platform must be powerful enough to function as a complete household budgeting application.
+
+## Currency
+
+Use Nigerian Naira as the default and primary currency.
+
+Display currency using:
+
+**₦**
+
+Examples:
+- ₦5,000
+- ₦25,500
+- ₦100,000
+
+Use proper currency formatting throughout the application.
+
+Allow the administrator to change the currency in settings in the future, but default all financial operations to NGN.
+
+Never display dollars as the default currency.
+
+Store monetary amounts accurately and use appropriate currency precision.
+
+## 8.1 Household financial dashboard
+
+Display:
+
+- Total household income.
+- Total household expenses.
+- Available balance.
+- Total monthly budget.
+- Remaining budget.
+- Monthly spending.
+- Weekly spending.
+- Daily spending.
+- Savings progress.
+
+Create attractive financial cards with clear numerical hierarchy.
+
+## 8.2 Income management
+
+Allow authorized users to record income.
+
+Each income record should include:
+- Income name.
+- Amount.
+- Income category.
+- Date received.
+- Description.
+- Notes.
+
+Support:
+- One-time income.
+- Recurring income.
+- Multiple income sources.
+- Income history.
+
+## 8.3 Expense management
+
+Allow authorized users to record expenses.
+
+Each expense should include:
+- Expense name.
+- Amount.
+- Category.
+- Date.
+- Payment method.
+- Description.
+- Receipt photograph or attachment.
+- Person who recorded it.
+
+Create expense categories including:
+- Groceries.
+- Food.
+- Kitchen supplies.
+- Cleaning supplies.
+- Utilities.
+- Transportation.
+- Education.
+- Healthcare.
+- Maintenance.
+- Household shopping.
+- Other.
+
+Allow users to create custom categories.
+
+## 8.4 Budget creation
+
+Allow the administrator to create budgets for:
+
+- Daily spending.
+- Weekly spending.
+- Monthly spending.
+- Individual categories.
+- Grocery shopping.
+- Household supplies.
+- Custom household expenses.
+
+Every budget must have:
+- Budget name.
+- Budget amount.
+- Starting date.
+- Ending date.
+- Category.
+- Spending limit.
+- Current spending.
+- Remaining balance.
+
+Automatically calculate budget progress.
+
+Use progress bars and clear warning indicators.
+
+Display notifications when:
+- 50% of a budget is used.
+- 75% of a budget is used.
+- 90% of a budget is used.
+- 100% of a budget is reached.
+- The budget is exceeded.
+
+Allow administrators to customize these thresholds.
+
+## 8.5 Transaction management
+
+Create a complete transaction history.
+
+Every transaction must include:
+- Transaction title.
+- Amount.
+- Type: income or expense.
+- Category.
+- Date.
+- Payment method.
+- Description.
+- Recorded by.
+- Related shopping-list item, if applicable.
+
+Allow users to:
+- Add transactions.
+- Edit transactions.
+- Delete transactions with appropriate permissions.
+- Search transactions.
+- Filter by date.
+- Filter by category.
+- Filter by transaction type.
+- Sort by amount.
+- View transaction details.
+
+Maintain an audit history for financial edits.
+
+## 8.6 Recurring transactions and bills
+
+Allow users to create recurring transactions such as:
+
+- Electricity.
+- Internet.
+- Water.
+- Subscriptions.
+- Regular household purchases.
+- Other recurring payments.
+
+Support:
+- Daily recurrence.
+- Weekly recurrence.
+- Monthly recurrence.
+- Yearly recurrence.
+
+Display upcoming payments and send reminders.
+
+Do not create duplicate transactions when a recurring payment is generated.
+
+## 8.7 Savings goals
+
+Allow the family to create savings goals.
+
+Examples:
+- Emergency household savings.
+- New kitchen equipment.
+- Household improvements.
+- Future purchases.
+
+Each goal should contain:
+- Goal name.
+- Target amount.
+- Current savings.
+- Target date.
+- Description.
+- Progress percentage.
+
+Allow authorized users to:
+- Add savings contributions.
+- Record withdrawals.
+- View savings history.
+- Track progress.
+- Edit goals.
+
+## 8.8 Financial analytics and reports
+
+Create a detailed financial reporting section.
+
+Include:
+- Monthly spending charts.
+- Weekly spending charts.
+- Income versus expenses.
+- Spending by category.
+- Budget performance.
+- Savings progress.
+- Spending trends.
+- Transaction summaries.
+
+Provide filters for:
+- Today.
+- This week.
+- This month.
+- Last month.
+- This year.
+- Custom date range.
+
+Allow users to export financial reports in PDF and CSV formats.
+
+## 8.9 Financial notifications
+
+Create notifications for:
+- Approaching budget limits.
+- Overspending.
+- Upcoming recurring payments.
+- New transactions.
+- Large expenses.
+- Savings milestones.
+- Grocery spending increases.
+
+All financial notifications must respect user permissions.
+
+---
+
+# 9. CONNECT KITCHEN INVENTORY WITH FINANCES
+
+The kitchen and financial systems must work together seamlessly.
+
+This integration is essential.
+
+Examples:
+
+### Scenario 1: Missing groceries
+
+The AI scanner identifies missing rice and cooking oil.
+
+The authorized user confirms both items.
+
+HomeBase adds them to the shopping list.
+
+The shopping list estimates the purchase cost.
+
+When purchased, the user enters the actual amount spent.
+
+HomeBase records the transaction and updates the grocery budget.
+
+### Scenario 2: Grocery shopping
+
+A family member buys products from the shopping list.
+
+They record:
+- Items purchased.
+- Actual quantities.
+- Actual prices.
+
+HomeBase automatically:
+- Updates the shopping list.
+- Updates kitchen inventory.
+- Records the expense.
+- Updates the household budget.
+- Updates spending analytics.
+
+### Scenario 3: Budget warning
+
+The grocery budget is ₦100,000.
+
+The family spends ₦80,000.
+
+HomeBase displays an 80% budget progress indicator and warns the authorized users that the budget is approaching its limit.
+
+### Scenario 4: Product running low
+
+The family uses a product and updates its quantity.
+
+If the quantity reaches the configured minimum level, HomeBase suggests adding it to the shopping list.
+
+The user can confirm or dismiss the suggestion.
+
+---
+
+# 10. FAMILY MANAGEMENT AND USER ROLES
+
+Create a secure family management system.
+
+The administrator should be able to invite family members and household staff.
+
+Support these roles:
+
+## Administrator
+
+Full control over:
+- Kitchen inventory.
+- AI scanner configuration.
+- Shopping lists.
+- Financial management.
+- Budgets.
+- Transactions.
+- Savings goals.
+- Reports.
+- User management.
+- Application settings.
+
+## Family Member
+
+Configurable permissions for:
+- Viewing kitchen inventory.
+- Editing kitchen inventory.
+- Using the scanner.
+- Managing shopping lists.
+- Recording expenses.
+- Viewing budgets.
+- Managing savings goals.
+
+The administrator controls these permissions.
+
+## Household Staff
+
+Restricted access to:
+- AI scanner.
+- Kitchen scanning.
+- Missing product confirmation.
+- Shopping-list additions.
+- Personal scanning history.
+
+Staff must never have financial access.
+
+## Family activity log
+
+Show:
+- Who added a product.
+- Who changed a quantity.
+- Who scanned the kitchen.
+- Who added a missing item.
+- Who recorded an expense.
+- Who completed a shopping task.
+
+---
+
+# 11. NOTIFICATIONS AND SMART REMINDERS
+
+Build a complete notification system.
+
+Include:
+- Missing product alerts.
+- Low-stock alerts.
+- Expiry reminders.
+- Shopping reminders.
+- Budget warnings.
+- Recurring payment reminders.
+- Savings goal notifications.
+- Family activity notifications.
+
+Allow users to customize their notification preferences.
+
+Support in-app notifications and push notifications where the platform permits.
+
+---
+
+# 12. SEARCH AND GLOBAL COMMAND SYSTEM
+
+Implement a powerful global search.
+
+Users should be able to search for:
+- Kitchen products.
+- Shopping-list items.
+- Transactions.
+- Budget categories.
+- Savings goals.
+- Family activity.
+
+Include filters and useful search suggestions.
+
+Make the search fast and intuitive.
+
+---
+
+# 13. SETTINGS AND CUSTOMIZATION
+
+Create a comprehensive settings section.
+
+Include:
+
+### General settings
+- Household name.
+- Household profile image.
+- Currency.
+- Date format.
+- Language.
+- Theme.
+
+### Appearance
+- Light mode.
+- Dark mode.
+- Accent color.
+- Interface preferences.
+
+### Account settings
+- Profile.
+- Email.
+- Password.
+- Security.
+- Sessions.
+
+### Permissions
+- Family roles.
+- Staff roles.
+- Financial access.
+- Inventory access.
+- Scanner access.
+
+### Notifications
+- Low-stock alerts.
+- Expiry alerts.
+- Budget notifications.
+- Payment reminders.
+
+---
+
+# 14. TECHNICAL REQUIREMENTS
+
+Build a real, functional application, not a static design prototype.
+
+Use a modern, scalable architecture.
+
+## Frontend
+- Modern component-based framework.
+- Responsive layouts.
+- Reusable UI components.
+- Smooth animations.
+- Accessible interactions.
+- Consistent design system.
+
+## Backend
+- Secure authentication.
+- Role-based access control.
+- Persistent database.
+- Server-side validation.
+- Secure API endpoints.
+- Activity logging.
+- Reliable error handling.
+
+## Database
+
+Create structured database models for:
+
+- Users.
+- Households.
+- Household memberships.
+- Roles and permissions.
+- Kitchen products.
+- Product categories.
+- Inventory history.
+- Scanning sessions.
+- Scanning results.
+- Shopping lists.
+- Shopping-list items.
+- Transactions.
+- Income records.
+- Budgets.
+- Budget categories.
+- Recurring payments.
+- Savings goals.
+- Savings contributions.
+- Notifications.
+- Activity logs.
+
+Every household's data must be isolated from other households.
+
+Implement proper authorization at the backend, not just by hiding buttons in the frontend.
+
+## AI integration
+
+Use a genuine image recognition service or AI vision model for scanning.
+
+Do not simulate AI recognition with random results.
+
+If AI services are unavailable, provide a working manual scanning and confirmation fallback.
+
+Clearly communicate when an image cannot be analyzed.
+
+## Camera and barcode integration
+
+Support device camera access where available.
+
+Request camera permissions properly.
+
+Provide image upload as an alternative.
+
+Barcode scanning should use a real barcode recognition implementation.
+
+## Data integrity
+
+- Prevent duplicate transactions.
+- Prevent accidental inventory duplication.
+- Validate monetary values.
+- Keep inventory and financial records synchronized.
+- Handle failed network requests.
+- Provide confirmation before destructive operations.
+- Maintain appropriate audit records.
+
+---
+
+# 15. VISUAL DESIGN OF INDIVIDUAL SCREENS
+
+Every page must have its own carefully designed layout.
+
+Do not copy and paste the same generic card layout across every section.
+
+### Dashboard
+Beautiful overview with financial summaries, inventory status, shopping activity and smart insights.
+
+### Kitchen inventory
+Clean product grid or list with images, quantities, stock indicators and filtering.
+
+### AI scanner
+Immersive camera-first interface with clear scanning instructions and results.
+
+### Shopping list
+Organized shopping checklist with category grouping, prices and completion progress.
+
+### Budget
+Professional financial dashboard with spending indicators and budget progress.
+
+### Transactions
+Clean transaction history with filters and detailed transaction views.
+
+### Reports
+Beautiful interactive charts and financial analytics.
+
+### Savings
+Visual savings goals with progress indicators and contribution history.
+
+### Family management
+Clear user profiles, permissions and activity history.
+
+---
+
+# 16. USER EXPERIENCE REQUIREMENTS
+
+HomeBase must be easy to understand even for users who are not technologically experienced.
+
+Do not assume that users understand complicated financial terminology.
+
+Use:
+- Clear labels.
+- Short descriptions.
+- Helpful tooltips.
+- Empty-state explanations.
+- Guided onboarding.
+- Confirmation messages.
+- Contextual help.
+
+Every major feature should explain what it does and how to use it.
+
+Avoid making users navigate through unnecessary steps.
+
+For example, adding a missing product should be possible in just a few interactions.
+
+---
+
+# 17. INITIAL ONBOARDING
+
+Create a beautiful onboarding process.
+
+When the administrator first opens HomeBase:
+
+1. Welcome the user.
+2. Ask them to create their household.
+3. Ask them to choose the household name.
+4. Set the default currency to Nigerian Naira.
+5. Allow them to invite family members.
+6. Allow them to create household staff accounts.
+7. Configure the grocery budget.
+8. Add initial kitchen inventory.
+9. Explain the AI scanning feature.
+10. Show the main dashboard.
+
+Allow users to skip optional steps and complete them later.
+
+---
+
+# 18. IMPORTANT FUNCTIONALITY RULES
+
+These requirements are mandatory:
+
+1. HomeBase is primarily a kitchen inventory and household finance platform.
+2. Do not create unnecessary room-management functionality.
+3. Do not create separate freezer management.
+4. The AI scanner focuses on identifying missing kitchen products.
+5. Staff access is restricted to scanning and adding confirmed missing products to the shopping list.
+6. Staff cannot access financial information.
+7. Financial management must be integrated directly into HomeBase.
+8. Use Nigerian Naira (₦) throughout the financial interface by default.
+9. Purchased shopping-list products must update inventory and financial records.
+10. The application must use persistent data storage.
+11. All permissions must be enforced securely.
+12. The AI scanner must not invent products or claim certainty when an image is unclear.
+13. All major buttons and controls must work.
+14. All charts must use actual stored data.
+15. All forms must validate their inputs.
+16. All pages must work on desktop and mobile.
+17. Do not use fake data as if it were real household information.
+18. Do not leave unfinished placeholder screens or nonfunctional navigation.
+
+---
+
+# 19. FINAL QUALITY EXPECTATIONS
+
+The finished product should feel like a polished commercial application developed by an experienced professional product team.
+
+Prioritize:
+
+- Beautiful visual design.
+- Excellent user experience.
+- Reliable functionality.
+- Fast performance.
+- Strong security.
+- Intelligent automation.
+- Accurate financial calculations.
+- Seamless integration between inventory, shopping and budgeting.
+- Responsive mobile and desktop layouts.
+
+Do not focus only on the dashboard. Every screen must receive the same level of design and functional attention.
+
+Build the application in a structured way, testing each feature and its integration with the other features.
+
+Before considering the application complete, verify that:
+
+- Authentication works.
+- Role permissions work.
+- Staff cannot access financial pages or data.
+- Inventory changes persist.
+- Scanning produces genuine or clearly identified fallback results.
+- Confirmed missing products enter the shopping list.
+- Purchased products update inventory.
+- Purchases generate the correct financial records.
+- Budgets calculate accurately.
+- Reports reflect real transactions.
+- Notifications work.
+- The application works on different screen sizes.
+
+**FINAL OBJECTIVE:**
+
+Create HomeBase as a beautiful, fluid, intelligent and fully functional household management ecosystem that allows a family to manage everything related to its kitchen inventory, missing supplies, grocery shopping and household finances from one centralized application.
+
+The experience should feel premium, effortless, modern and genuinely useful in everyday household life.
