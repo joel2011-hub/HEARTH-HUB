@@ -165,6 +165,22 @@ function serializeTimestamp(val: unknown): string {
   return new Date().toISOString();
 }
 
+export function extractReadableError(err: unknown, fallback = 'Something went wrong.'): string {
+  if (!(err instanceof Error)) return fallback;
+  try {
+    const parsed = JSON.parse(err.message) as { error?: string; path?: string };
+    if (parsed?.error) {
+      if (parsed.error.includes('Missing or insufficient permissions')) {
+        return `Permission check failed (${parsed.path || 'workspace'}). Please sign out and sign back in, or check your account verification.`;
+      }
+      return parsed.error;
+    }
+  } catch {
+    // Plain Error message
+  }
+  return err.message || fallback;
+}
+
 export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [authReady, setAuthReady] = useState(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
@@ -281,21 +297,30 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           });
           if (hid) {
             setCloudHouseholdId(hid);
+            setPendingInvites([]);
           } else if (user.email) {
-            const invs = await checkPendingInvites(user.email);
-            setPendingInvites(invs);
+            try {
+              const invs = await checkPendingInvites(user.email);
+              setPendingInvites(invs);
+            } catch (inviteErr) {
+              console.error(inviteErr);
+              setPendingInvites([]);
+            }
           }
         } catch (err) {
           console.error(err);
+          pushToast(extractReadableError(err, 'Unable to initialize your Google profile.'), 'error');
         }
       } else {
         setCloudHouseholdId(null);
         setCloudHousehold(null);
+        setCloudMembers([]);
+        setPendingInvites([]);
       }
       setAuthReady(true);
     });
     return unsub;
-  }, []);
+  }, [pushToast]);
 
   // Cloud Firestore real-time listeners (strictly gated & role-aware!)
   useEffect(() => {
@@ -321,7 +346,10 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           });
         }
       },
-      (err) => handleFirestoreError(err, OperationType.GET, `households/${hid}`)
+      (err) => {
+        console.error(err);
+        pushToast(extractReadableError(err, 'Could not load household workspace.'), 'error');
+      }
     );
 
     const unsubSelfMember = onSnapshot(
@@ -346,14 +374,17 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           });
         }
       },
-      (err) => handleFirestoreError(err, OperationType.GET, `households/${hid}/members/${authUser.uid}`)
+      (err) => {
+        console.error(err);
+        pushToast(extractReadableError(err, 'Could not load member permissions.'), 'error');
+      }
     );
 
     return () => {
       unsubHousehold();
       unsubSelfMember();
     };
-  }, [authReady, authUser, cloudHouseholdId, isPreviewMode]);
+  }, [authReady, authUser, cloudHouseholdId, isPreviewMode, pushToast]);
 
   const activeCloudMember = useMemo(
     () => (authUser ? cloudMembers.find((m) => m.uid === authUser.uid) ?? null : null),
@@ -785,7 +816,9 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       groceryBudgetAmount: number;
       invites: Array<{ email: string; displayName: string; role: 'member' | 'staff' }>;
     }) => {
-      if (!authUser) return;
+      if (!authUser) {
+        throw new Error('Please sign in with Google before creating a household.');
+      }
       const hid = makeSafeId('hb');
       const today = new Date().toISOString().slice(0, 10);
       const monthStart = `${today.slice(0, 7)}-01`;
@@ -827,30 +860,46 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         initialBudget,
       });
 
+      let failedInvites = 0;
       for (const inv of payload.invites) {
-        if (!inv.email.trim()) continue;
-        await createInviteCloud({
-          id: makeSafeId('inv'),
-          householdId: hid,
-          householdName: newHousehold.name,
-          email: inv.email.trim().toLowerCase(),
-          displayName: inv.displayName.trim(),
-          role: inv.role,
-          permissions: DEFAULT_PERMISSIONS_BY_ROLE[inv.role],
-          status: 'pending',
-          invitedBy: authUser.uid,
-        });
+        const cleanEmail = inv.email.trim().toLowerCase();
+        if (!cleanEmail || cleanEmail.length < 3) continue;
+        try {
+          await createInviteCloud({
+            id: makeSafeId('inv'),
+            householdId: hid,
+            householdName: newHousehold.name,
+            email: cleanEmail,
+            displayName: inv.displayName.trim(),
+            role: inv.role,
+            permissions: DEFAULT_PERMISSIONS_BY_ROLE[inv.role],
+            status: 'pending',
+            invitedBy: authUser.uid,
+          });
+        } catch (invErr) {
+          console.error(invErr);
+          failedInvites += 1;
+        }
       }
 
       setCloudHouseholdId(hid);
-      pushToast(`Welcome to ${newHousehold.name}!`, 'success');
+      if (failedInvites > 0) {
+        pushToast(
+          `Created ${newHousehold.name}. ${failedInvites} invite(s) could not be sent — you can resend from Family Management.`,
+          'warning'
+        );
+      } else {
+        pushToast(`Welcome to ${newHousehold.name}!`, 'success');
+      }
     },
     [authUser, pushToast]
   );
 
   const acceptInvite = useCallback(
     async (invite: HouseholdInvite) => {
-      if (!authUser) return;
+      if (!authUser) {
+        throw new Error('Please sign in with Google before accepting an invitation.');
+      }
       await acceptHouseholdInvite(invite, {
         uid: authUser.uid,
         email: authUser.email || '',

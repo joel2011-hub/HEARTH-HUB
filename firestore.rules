@@ -15,6 +15,12 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function userEmailLower() {
+      return ('email' in request.auth.token && request.auth.token.email is string)
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -28,7 +34,7 @@ service cloud.firestore {
     }
 
     function isSuperAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'joelndri137@gmail.com';
+      return isVerifiedUser() && userEmailLower() == 'joelndri137@gmail.com';
     }
 
     function memberPath(hid, uid) {
@@ -88,7 +94,7 @@ service cloud.firestore {
         isValidId(data.invitedBy) &&
         exists(/databases/$(database)/documents/invites/$(data.invitedBy)) &&
         inviteDoc(data.invitedBy).householdId == hid &&
-        inviteDoc(data.invitedBy).email == request.auth.token.email &&
+        inviteDoc(data.invitedBy).email.lower() == userEmailLower() &&
         inviteDoc(data.invitedBy).role == data.role &&
         inviteDoc(data.invitedBy).status in ['pending', 'accepted'];
     }
@@ -340,9 +346,9 @@ service cloud.firestore {
     // Invitations
     match /invites/{inviteId} {
       allow get: if isVerifiedUser() && isValidId(inviteId) &&
-        (existing().email == request.auth.token.email || isHouseholdAdmin(existing().householdId));
+        (existing().email.lower() == userEmailLower() || isHouseholdAdmin(existing().householdId));
       allow list: if isVerifiedUser() &&
-        (existing().email == request.auth.token.email || isHouseholdAdmin(existing().householdId));
+        (existing().email == userEmailLower() || existing().email == request.auth.token.email || isHouseholdAdmin(existing().householdId));
       allow create: if isVerifiedUser() && isValidId(inviteId) &&
         isValidInvite(incoming()) &&
         isHouseholdAdmin(incoming().householdId) &&
@@ -358,7 +364,7 @@ service cloud.firestore {
         incoming().invitedBy == existing().invitedBy &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          (existing().email == request.auth.token.email && existing().status == 'pending' && incoming().status == 'accepted' &&
+          (existing().email.lower() == userEmailLower() && existing().status == 'pending' && incoming().status == 'accepted' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
           (isHouseholdAdmin(existing().householdId) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'permissions', 'displayName', 'updatedAt']))
@@ -397,7 +403,7 @@ service cloud.firestore {
               get(/databases/$(database)/documents/households/$(householdId)).data.ownerId == request.auth.uid) ||
             isHouseholdAdmin(householdId) ||
             (memberId == request.auth.uid && incoming().role in ['member', 'staff'] &&
-              incoming().email == request.auth.token.email &&
+              incoming().email.lower() == userEmailLower() &&
               isValidInviteAcceptance(householdId, incoming()))
           );
         allow update: if isValidId(householdId) && isValidId(memberId) && isHouseholdAdmin(householdId) &&

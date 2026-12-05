@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { ArrowRight, Camera, Check, Plus, ShieldCheck, ShoppingBag, Trash2, Users, Wallet } from 'lucide-react';
+import { AlertCircle, ArrowRight, Camera, Check, Plus, ShieldCheck, ShoppingBag, Trash2, Users, Wallet, X } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useHomeBase } from '../../context/HomeBaseContext';
+import { extractReadableError, useHomeBase } from '../../context/HomeBaseContext';
 import { Button } from '../ui/Button';
 
 export const WelcomeOnboarding: React.FC = () => {
@@ -14,6 +14,7 @@ export const WelcomeOnboarding: React.FC = () => {
     completeOnboarding,
     acceptInvite,
     signOutUser,
+    pushToast,
   } = useHomeBase();
 
   const [step, setStep] = useState<number>(1);
@@ -25,6 +26,8 @@ export const WelcomeOnboarding: React.FC = () => {
   const [inviteName, setInviteName] = useState('');
   const [inviteRole, setInviteRole] = useState<'member' | 'staff'>('member');
   const [submitting, setSubmitting] = useState(false);
+  const [acceptingInviteId, setAcceptingInviteId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   if (mode === 'loading') {
     return (
@@ -150,6 +153,7 @@ export const WelcomeOnboarding: React.FC = () => {
   };
 
   const handleFinish = async () => {
+    setErrorMsg(null);
     setSubmitting(true);
     try {
       await completeOnboarding({
@@ -158,8 +162,26 @@ export const WelcomeOnboarding: React.FC = () => {
         groceryBudgetAmount: Math.max(0, Number(groceryBudget) || 0),
         invites,
       });
+    } catch (err) {
+      const msg = extractReadableError(err, 'Could not finish household setup. Please try again.');
+      setErrorMsg(msg);
+      pushToast(msg, 'error');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleAcceptInvite = async (inv: (typeof pendingInvites)[number]) => {
+    setErrorMsg(null);
+    setAcceptingInviteId(inv.id);
+    try {
+      await acceptInvite(inv);
+    } catch (err) {
+      const msg = extractReadableError(err, 'Could not accept this invitation. Please try again.');
+      setErrorMsg(msg);
+      pushToast(msg, 'error');
+    } finally {
+      setAcceptingInviteId(null);
     }
   };
 
@@ -190,6 +212,35 @@ export const WelcomeOnboarding: React.FC = () => {
           </button>
         </div>
 
+        {authUser && !authUser.emailVerified && (
+          <div className="rounded-2xl bg-[#FCEAE8] dark:bg-[#381815] border border-[#C6382B]/25 p-4 flex items-start gap-3 text-xs text-[#9E2A1F] dark:text-[#FCA5A5]">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">Verified email required</p>
+              <p className="mt-0.5">
+                Please verify your account email or sign in with a verified Google account to enter the HomeBase workspace.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {errorMsg && (
+          <div className="rounded-2xl bg-[#FCEAE8] dark:bg-[#381815] border border-[#C6382B]/25 p-4 flex items-start justify-between gap-3 text-xs text-[#9E2A1F] dark:text-[#FCA5A5]">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setErrorMsg(null)}
+              aria-label="Dismiss error"
+              className="opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {pendingInvites.length > 0 && (
           <div className="rounded-2xl glass-subtle p-4 space-y-3">
             <p className="text-sm font-semibold text-[var(--hb-accent)]">
@@ -203,7 +254,11 @@ export const WelcomeOnboarding: React.FC = () => {
                     Assigned role: {inv.role === 'staff' ? 'Household Staff' : 'Family Member'}
                   </p>
                 </div>
-                <Button size="sm" onClick={() => acceptInvite(inv)}>
+                <Button
+                  size="sm"
+                  loading={acceptingInviteId === inv.id}
+                  onClick={() => handleAcceptInvite(inv)}
+                >
                   Accept & Join
                 </Button>
               </div>

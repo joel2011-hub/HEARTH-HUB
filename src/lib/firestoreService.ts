@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   query,
@@ -37,6 +38,34 @@ export function makeSafeId(prefix: string): string {
   return `${prefix}-${ts}-${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
+async function upsertUserProfileDoc(
+  user: { uid: string; email: string; displayName: string },
+  defaultHouseholdId?: string
+): Promise<void> {
+  const ref = doc(db, 'users', user.uid);
+  const safeDisplayName =
+    (user.displayName || user.email?.split('@')[0] || 'Household User').trim().slice(0, 100) ||
+    'Household User';
+  const safeEmail = (user.email || '').trim().toLowerCase().slice(0, 200);
+  const existing = await getDoc(ref);
+  if (existing.exists()) {
+    await updateDoc(ref, {
+      displayName: safeDisplayName,
+      ...(defaultHouseholdId ? { defaultHouseholdId } : {}),
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    await setDoc(ref, {
+      uid: user.uid,
+      email: safeEmail,
+      displayName: safeDisplayName,
+      ...(defaultHouseholdId ? { defaultHouseholdId } : {}),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+}
+
 export async function ensureUserProfile(user: {
   uid: string;
   email: string;
@@ -45,24 +74,64 @@ export async function ensureUserProfile(user: {
   const path = `users/${user.uid}`;
   try {
     const ref = doc(db, 'users', user.uid);
-    const snap = await getDocs(query(collection(db, 'households'), where('ownerId', '==', user.uid), limit(1)));
-    const ownedHid = snap.empty ? undefined : snap.docs[0].id;
-    // Check existing user profile via getDocs-free single doc creation/update
-    const { getDoc } = await import('firebase/firestore');
     const existing = await getDoc(ref);
-    if (existing.exists()) {
-      const data = existing.data();
-      return (data.defaultHouseholdId as string | undefined) ?? ownedHid;
+    const savedHid = existing.exists()
+      ? (existing.data().defaultHouseholdId as string | undefined)
+      : undefined;
+
+    let ownedHid: string | undefined;
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'households'), where('ownerId', '==', user.uid), limit(1))
+      );
+      ownedHid = snap.empty ? undefined : snap.docs[0].id;
+    } catch {
+      ownedHid = undefined;
     }
-    await setDoc(ref, {
-      uid: user.uid,
-      email: user.email,
-      displayName: user.displayName.slice(0, 100) || 'Household User',
-      ...(ownedHid ? { defaultHouseholdId: ownedHid } : {}),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    return ownedHid;
+
+    const safeDisplayName =
+      (user.displayName || user.email?.split('@')[0] || 'Household User').trim().slice(0, 100) ||
+      'Household User';
+    const safeEmail = (user.email || '').trim().toLowerCase().slice(0, 200);
+
+    // Verify saved defaultHouseholdId actually has an active member record for this user
+    if (savedHid) {
+      try {
+        const memSnap = await getDoc(doc(db, 'households', savedHid, 'members', user.uid));
+        if (memSnap.exists() && memSnap.data().status === 'active') {
+          return savedHid;
+        }
+      } catch {
+        // Ignore stale defaultHouseholdId if inaccessible
+      }
+    }
+
+    // Recover if user already owns a household (e.g. after a prior interrupted onboarding write)
+    if (ownedHid) {
+      const ownedMemRef = doc(db, 'households', ownedHid, 'members', user.uid);
+      const ownedMemSnap = await getDoc(ownedMemRef);
+      if (!ownedMemSnap.exists()) {
+        await setDoc(ownedMemRef, {
+          uid: user.uid,
+          email: safeEmail,
+          displayName: safeDisplayName,
+          role: 'admin',
+          permissions: DEFAULT_PERMISSIONS_BY_ROLE.admin,
+          status: 'active',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (!ownedMemSnap.exists() || ownedMemSnap.data().status === 'active') {
+        await upsertUserProfileDoc(user, ownedHid);
+        return ownedHid;
+      }
+    }
+
+    if (!existing.exists()) {
+      await upsertUserProfileDoc(user);
+    }
+    return undefined;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -90,11 +159,15 @@ export async function acceptHouseholdInvite(
 ): Promise<void> {
   const path = `households/${invite.householdId}/members/${user.uid}`;
   try {
+    const safeDisplayName =
+      (user.displayName || invite.displayName || user.email?.split('@')[0] || 'Member')
+        .trim()
+        .slice(0, 100) || 'Member';
     const batch = writeBatch(db);
     batch.set(doc(db, 'households', invite.householdId, 'members', user.uid), {
       uid: user.uid,
-      email: user.email.toLowerCase(),
-      displayName: user.displayName.slice(0, 100) || invite.displayName || 'Member',
+      email: user.email.trim().toLowerCase().slice(0, 200),
+      displayName: safeDisplayName,
       role: invite.role,
       permissions: invite.permissions,
       status: 'active',
@@ -106,11 +179,9 @@ export async function acceptHouseholdInvite(
       status: 'accepted',
       updatedAt: serverTimestamp(),
     });
-    batch.update(doc(db, 'users', user.uid), {
-      defaultHouseholdId: invite.householdId,
-      updatedAt: serverTimestamp(),
-    });
     await batch.commit();
+
+    await upsertUserProfileDoc(user, invite.householdId);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -124,26 +195,30 @@ export async function createHouseholdCloud(params: {
 }): Promise<void> {
   const { user, household, starterInventory, initialBudget } = params;
   const path = `households/${household.id}`;
+  const safeDisplayName =
+    (user.displayName || user.email?.split('@')[0] || 'Admin').trim().slice(0, 100) || 'Admin';
+  const safeEmail = (user.email || '').trim().toLowerCase().slice(0, 200);
   try {
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'households', household.id), {
+    // 1. Create the household document first so member creation rule get(households/{hid}) succeeds.
+    await setDoc(doc(db, 'households', household.id), {
       id: household.id,
-      name: household.name.slice(0, 100),
+      name: household.name.trim().slice(0, 100) || 'My HomeBase',
       currency: household.currency,
       dateFormat: household.dateFormat,
-      language: household.language,
+      language: household.language.slice(0, 20),
       theme: household.theme,
       accentColor: household.accentColor,
       ownerId: user.uid,
-      budgetAlertThresholds: household.budgetAlertThresholds,
+      budgetAlertThresholds: household.budgetAlertThresholds.slice(0, 6),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
 
-    batch.set(doc(db, 'households', household.id, 'members', user.uid), {
+    // 2. Create the owner's admin membership document next so subcollection rules exists(members/{uid}) pass.
+    await setDoc(doc(db, 'households', household.id, 'members', user.uid), {
       uid: user.uid,
-      email: user.email.toLowerCase(),
-      displayName: user.displayName.slice(0, 100),
+      email: safeEmail,
+      displayName: safeDisplayName,
       role: 'admin',
       permissions: DEFAULT_PERMISSIONS_BY_ROLE.admin,
       status: 'active',
@@ -151,48 +226,51 @@ export async function createHouseholdCloud(params: {
       updatedAt: serverTimestamp(),
     });
 
-    batch.update(doc(db, 'users', user.uid), {
-      defaultHouseholdId: household.id,
-      updatedAt: serverTimestamp(),
-    });
+    // 3. Upsert user profile with defaultHouseholdId safely (works whether profile doc existed or not).
+    await upsertUserProfileDoc(user, household.id);
 
-    for (const item of starterInventory.slice(0, 10)) {
-      batch.set(doc(db, 'households', household.id, 'inventory', item.id), {
-        name: item.name,
-        category: item.category,
-        quantity: item.quantity,
-        unit: item.unit,
-        minStockLevel: item.minStockLevel,
-        purchasePrice: item.purchasePrice,
-        estimatedValue: item.estimatedValue,
-        ...(item.purchaseDate ? { purchaseDate: item.purchaseDate } : {}),
-        ...(item.expiryDate ? { expiryDate: item.expiryDate } : {}),
-        status: item.status,
-        ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
-        ...(item.notes ? { notes: item.notes } : {}),
-        updatedBy: user.uid,
-        updatedByName: user.displayName,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+    // 4. Commit starter inventory and initial budget now that members/{uid} is live on the server.
+    const itemsToSeed = starterInventory.slice(0, 10);
+    if (itemsToSeed.length > 0 || initialBudget) {
+      const batch = writeBatch(db);
+      for (const item of itemsToSeed) {
+        batch.set(doc(db, 'households', household.id, 'inventory', item.id), {
+          name: item.name.slice(0, 120),
+          category: item.category.slice(0, 60),
+          quantity: item.quantity,
+          unit: item.unit.slice(0, 30),
+          minStockLevel: item.minStockLevel,
+          purchasePrice: item.purchasePrice,
+          estimatedValue: item.estimatedValue,
+          ...(item.purchaseDate ? { purchaseDate: item.purchaseDate.slice(0, 32) } : {}),
+          ...(item.expiryDate ? { expiryDate: item.expiryDate.slice(0, 32) } : {}),
+          status: item.status,
+          ...(item.imageUrl ? { imageUrl: item.imageUrl.slice(0, 500) } : {}),
+          ...(item.notes ? { notes: item.notes.slice(0, 500) } : {}),
+          updatedBy: user.uid,
+          updatedByName: safeDisplayName,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (initialBudget) {
+        batch.set(doc(db, 'households', household.id, 'budgets', initialBudget.id), {
+          name: initialBudget.name.slice(0, 100),
+          amount: initialBudget.amount,
+          period: initialBudget.period,
+          category: initialBudget.category.slice(0, 60),
+          startDate: initialBudget.startDate.slice(0, 32),
+          endDate: initialBudget.endDate.slice(0, 32),
+          alertThresholds: initialBudget.alertThresholds.slice(0, 6),
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
     }
-
-    if (initialBudget) {
-      batch.set(doc(db, 'households', household.id, 'budgets', initialBudget.id), {
-        name: initialBudget.name,
-        amount: initialBudget.amount,
-        period: initialBudget.period,
-        category: initialBudget.category,
-        startDate: initialBudget.startDate,
-        endDate: initialBudget.endDate,
-        alertThresholds: initialBudget.alertThresholds,
-        createdBy: user.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }

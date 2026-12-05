@@ -23,4 +23,6 @@ test('firestore.rules enforces email verification, path ID validation, and reque
   assert.match(rules, /request\.auth\.token\.email_verified == true/);
   assert.match(rules, /isValidId\(/);
   assert.match(rules, /incoming\(\)\.createdAt == request\.time/);
+  assert.match(rules, /function userEmailLower\(\)/);
+  assert.match(rules, /inviteDoc\(data\.invitedBy\)\.email\.lower\(\) == userEmailLower\(\)/);
 });
