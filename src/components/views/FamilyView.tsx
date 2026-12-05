@@ -1,18 +1,23 @@
 import React, { useMemo, useState } from 'react';
 import {
   Activity,
+  Check,
+  Copy,
+  KeyRound,
   Lock,
   MailPlus,
+  RefreshCw,
   Shield,
   ShieldAlert,
   UserCheck,
   UserPlus,
   Users,
 } from 'lucide-react';
-import { useHomeBase } from '../../context/HomeBaseContext';
+import { extractReadableError, useHomeBase } from '../../context/HomeBaseContext';
 import {
   DEFAULT_PERMISSIONS_BY_ROLE,
   type ActivityLog,
+  type HouseholdInvite,
   type HouseholdMember,
   type MemberPermissions,
   type UserRole,
@@ -38,12 +43,16 @@ export const FamilyView: React.FC = () => {
   const {
     members,
     invites,
+    pendingInvites,
     activityLogs,
     household,
     currentMember,
     isAdmin,
     isStaff,
     inviteHouseholdUser,
+    acceptInvite,
+    joinHouseholdByCode,
+    refreshPendingInvites,
     updateMemberAccess,
     pushToast,
   } = useHomeBase();
@@ -54,6 +63,13 @@ export const FamilyView: React.FC = () => {
   const [inviteRole, setInviteRole] = useState<'member' | 'staff'>('member');
   const [invitePerms, setInvitePerms] = useState<MemberPermissions>(DEFAULT_PERMISSIONS_BY_ROLE.member);
   const [inviting, setInviting] = useState(false);
+  const [createdInvite, setCreatedInvite] = useState<HouseholdInvite | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const [joinOpen, setJoinOpen] = useState(false);
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [joiningFamily, setJoiningFamily] = useState(false);
+  const [joinError, setJoinError] = useState('');
 
   const [editingMember, setEditingMember] = useState<HouseholdMember | null>(null);
   const [editRole, setEditRole] = useState<UserRole>('member');
@@ -67,11 +83,26 @@ export const FamilyView: React.FC = () => {
     return null;
   }
 
+  const buildJoinLink = (inviteId: string) =>
+    `${window.location.origin}/?invite=${encodeURIComponent(inviteId)}`;
+
+  const handleCopy = async (text: string, marker: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(marker);
+      pushToast(`${label} copied to clipboard.`, 'success');
+      setTimeout(() => setCopiedId((prev) => (prev === marker ? null : prev)), 2200);
+    } catch {
+      pushToast(`Copy failed — highlight and copy manually: ${text}`, 'info');
+    }
+  };
+
   const openInviteModal = () => {
     setInviteName('');
     setInviteEmail('');
     setInviteRole('member');
     setInvitePerms(DEFAULT_PERMISSIONS_BY_ROLE.member);
+    setCreatedInvite(null);
     setInviteOpen(true);
   };
 
@@ -88,15 +119,34 @@ export const FamilyView: React.FC = () => {
     }
     setInviting(true);
     try {
-      await inviteHouseholdUser({
+      const inv = await inviteHouseholdUser({
         email: inviteEmail.trim(),
         displayName: inviteName.trim() || inviteEmail.split('@')[0],
         role: inviteRole,
         permissions: inviteRole === 'staff' ? DEFAULT_PERMISSIONS_BY_ROLE.staff : invitePerms,
       });
-      setInviteOpen(false);
+      if (inv) {
+        setCreatedInvite(inv);
+      } else {
+        setInviteOpen(false);
+      }
     } finally {
       setInviting(false);
+    }
+  };
+
+  const handleJoinByCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setJoinError('');
+    setJoiningFamily(true);
+    try {
+      await joinHouseholdByCode(joinCodeInput);
+      setJoinCodeInput('');
+      setJoinOpen(false);
+    } catch (err) {
+      setJoinError(extractReadableError(err, 'Could not join household with that invite code.'));
+    } finally {
+      setJoiningFamily(false);
     }
   };
 
@@ -151,12 +201,58 @@ export const FamilyView: React.FC = () => {
           </p>
         </div>
 
-        {isAdmin && (
-          <Button onClick={openInviteModal} icon={<UserPlus className="h-4 w-4" />}>
-            Invite Member / Add Staff
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setJoinError('');
+              refreshPendingInvites();
+              setJoinOpen(true);
+            }}
+            icon={<KeyRound className="h-4 w-4" />}
+          >
+            Join a Family{pendingInvites.length > 0 ? ` (${pendingInvites.length})` : ''}
           </Button>
-        )}
+          {isAdmin && (
+            <Button size="sm" onClick={openInviteModal} icon={<UserPlus className="h-4 w-4" />}>
+              Invite Member / Add Staff
+            </Button>
+          )}
+        </div>
       </div>
+
+      {pendingInvites.length > 0 && (
+        <section className="rounded-[26px] glass-panel p-5 space-y-3 border border-[var(--hb-accent)]/30">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-display text-base font-semibold text-[var(--hb-accent)] flex items-center gap-2">
+              <MailPlus className="h-4 w-4" />
+              Family Invitations Waiting for You
+            </h3>
+            <span className="text-xs font-mono text-[#556070] dark:text-[#98A3B3]">
+              {pendingInvites.length} pending
+            </span>
+          </div>
+          <div className="divide-y glass-divider">
+            {pendingInvites.map((inv) => (
+              <div key={inv.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs">
+                  <p className="font-semibold text-sm text-[#0E131B] dark:text-[#F4F6FA]">
+                    Join {inv.householdName}
+                  </p>
+                  <p className="text-[#556070] dark:text-[#98A3B3]">
+                    Role: {inv.role === 'staff' ? 'Household Staff' : 'Family Member'} · Invite code{' '}
+                    <span className="font-mono">{inv.id}</span>
+                  </p>
+                </div>
+                <Button size="sm" onClick={() => acceptInvite(inv)}>
+                  Accept & Join Family
+                </Button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Unified Glass Summary Strip */}
       <div className="rounded-[26px] glass-panel p-5 grid grid-cols-1 sm:grid-cols-3 gap-4 divide-y sm:divide-y-0 sm:divide-x glass-divider">
@@ -281,29 +377,51 @@ export const FamilyView: React.FC = () => {
         </div>
       </section>
 
-      {/* Pending Invitations */}
+      {/* Sent Invitations */}
       {invites.length > 0 && (
         <section className="rounded-[26px] glass-panel p-5 space-y-3">
-          <h3 className="font-display text-base font-semibold text-[#0E131B] dark:text-[#F4F6FA] flex items-center gap-2">
-            <MailPlus className="h-4 w-4 text-[var(--hb-accent)]" />
-            Sent Invitations
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-display text-base font-semibold text-[#0E131B] dark:text-[#F4F6FA] flex items-center gap-2">
+              <MailPlus className="h-4 w-4 text-[var(--hb-accent)]" />
+              Sent Invitations
+            </h3>
+            <span className="text-xs text-[#556070] dark:text-[#98A3B3]">
+              Share the Join Link or code so invited users see the Join Family screen
+            </span>
+          </div>
           <div className="divide-y glass-divider">
             {invites.map((inv) => (
-              <div key={inv.id} className="py-3 flex flex-wrap items-center justify-between gap-2 text-sm">
-                <div>
+              <div key={inv.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+                <div className="min-w-0">
                   <p className="font-medium text-[#0E131B] dark:text-[#F4F6FA]">
                     {inv.displayName || inv.email}{' '}
                     <span className="text-xs text-[#556070] dark:text-[#98A3B3]">({inv.email})</span>
                   </p>
                   <p className="text-xs text-[#556070] dark:text-[#98A3B3]">
-                    Role: {inv.role === 'staff' ? 'Household Staff' : 'Family Member'} · Sent{' '}
+                    Role: {inv.role === 'staff' ? 'Household Staff' : 'Family Member'} · Code{' '}
+                    <span className="font-mono">{inv.id}</span> · Sent{' '}
                     {formatDisplayDate(inv.createdAt, household?.dateFormat)}
                   </p>
                 </div>
-                <span className="text-xs font-medium capitalize text-[#556070] dark:text-[#98A3B3]">
-                  {inv.status}
-                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  {inv.status === 'pending' && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleCopy(buildJoinLink(inv.id), inv.id, 'Join Family link')}
+                      icon={copiedId === inv.id ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    >
+                      {copiedId === inv.id ? 'Copied Link' : 'Copy Join Link'}
+                    </Button>
+                  )}
+                  <span
+                    className={`text-xs font-medium capitalize ${
+                      inv.status === 'accepted' ? 'text-[var(--hb-accent)]' : 'text-[#556070] dark:text-[#98A3B3]'
+                    }`}
+                  >
+                    {inv.status}
+                  </span>
+                </div>
               </div>
             ))}
           </div>
@@ -365,9 +483,81 @@ export const FamilyView: React.FC = () => {
       <Modal
         open={inviteOpen}
         onClose={() => setInviteOpen(false)}
-        title="Invite Member or Add Staff"
-        subtitle="Send an invitation linked to their Google email and assign exact permissions."
+        title={createdInvite ? 'Invitation Created — Share Join Link' : 'Invite Member or Add Staff'}
+        subtitle={
+          createdInvite
+            ? `Send this link or invite code to ${createdInvite.email} so they can join ${household?.name}.`
+            : 'Send an invitation linked to their Google email and assign exact permissions.'
+        }
       >
+        {createdInvite ? (
+          <div className="space-y-4">
+            <div className="rounded-2xl glass-subtle p-4 space-y-2 text-xs">
+              <p className="text-sm font-semibold text-[#0E131B] dark:text-[#F4F6FA]">
+                {createdInvite.displayName} ({createdInvite.email})
+              </p>
+              <p className="text-[#556070] dark:text-[#98A3B3]">
+                Role: {createdInvite.role === 'staff' ? 'Household Staff' : 'Family Member'}
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <label htmlFor="created-join-link" className="block text-xs font-medium">
+                Join Family Link
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="created-join-link"
+                  type="text"
+                  readOnly
+                  value={buildJoinLink(createdInvite.id)}
+                  className="flex-1 rounded-2xl glass-input px-3.5 py-2 text-xs font-mono"
+                />
+                <Button
+                  size="sm"
+                  onClick={() => handleCopy(buildJoinLink(createdInvite.id), 'modal-link', 'Join Family link')}
+                  icon={copiedId === 'modal-link' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                >
+                  {copiedId === 'modal-link' ? 'Copied' : 'Copy Link'}
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label htmlFor="created-invite-code" className="block text-xs font-medium">
+                Invite Code
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="created-invite-code"
+                  type="text"
+                  readOnly
+                  value={createdInvite.id}
+                  className="flex-1 rounded-2xl glass-input px-3.5 py-2 text-xs font-mono"
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => handleCopy(createdInvite.id, 'modal-code', 'Invite code')}
+                  icon={copiedId === 'modal-code' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                >
+                  {copiedId === 'modal-code' ? 'Copied' : 'Copy Code'}
+                </Button>
+              </div>
+            </div>
+
+            <p className="text-xs text-[#556070] dark:text-[#98A3B3] leading-relaxed">
+              When {createdInvite.displayName} signs in with Google using <strong>{createdInvite.email}</strong>, HomeBase will automatically display the <strong>Join a Family</strong> prompt, or they can paste this code into <strong>Join a Family</strong>.
+            </p>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="ghost" onClick={openInviteModal}>
+                Invite Another
+              </Button>
+              <Button onClick={() => setInviteOpen(false)}>Done</Button>
+            </div>
+          </div>
+        ) : (
         <form onSubmit={handleCreateInvite} className="space-y-4">
           <div>
             <label htmlFor="invite-name" className="block text-xs font-medium mb-1">
@@ -469,6 +659,82 @@ export const FamilyView: React.FC = () => {
             </Button>
           </div>
         </form>
+        )}
+      </Modal>
+
+      {/* Join Another Family Modal */}
+      <Modal
+        open={joinOpen}
+        onClose={() => setJoinOpen(false)}
+        title="Join a Family Household"
+        subtitle="Accept a pending invitation or paste a Join Family link / invite code."
+      >
+        <div className="space-y-5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-[#556070] dark:text-[#98A3B3]">
+              Pending invitations for {currentMember?.email || 'your account'}
+            </p>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={refreshPendingInvites}
+              icon={<RefreshCw className="h-3.5 w-3.5" />}
+            >
+              Check Invites
+            </Button>
+          </div>
+
+          {pendingInvites.length === 0 ? (
+            <div className="rounded-2xl glass-subtle p-4 text-xs text-[#556070] dark:text-[#98A3B3]">
+              No automatic invitations found for your email yet. Ask the household admin to invite{' '}
+              <strong>{currentMember?.email}</strong>, or paste the invite link/code below.
+            </div>
+          ) : (
+            <div className="divide-y glass-divider rounded-2xl glass-subtle px-4">
+              {pendingInvites.map((inv) => (
+                <div key={inv.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-xs">
+                    <p className="font-semibold text-[#0E131B] dark:text-[#F4F6FA]">{inv.householdName}</p>
+                    <p className="text-[#556070] dark:text-[#98A3B3]">
+                      Role: {inv.role === 'staff' ? 'Household Staff' : 'Family Member'}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    onClick={async () => {
+                      await acceptInvite(inv);
+                      setJoinOpen(false);
+                    }}
+                  >
+                    Accept & Join
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <form onSubmit={handleJoinByCode} className="space-y-3 pt-3 border-t glass-divider">
+            <label htmlFor="join-code-input" className="block text-xs font-medium">
+              Or Enter Invite Code / Paste Join Link
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="join-code-input"
+                type="text"
+                value={joinCodeInput}
+                onChange={(e) => setJoinCodeInput(e.target.value)}
+                placeholder="Paste https://.../?invite=inv-... or inv-..."
+                className="flex-1 rounded-2xl glass-input px-3.5 py-2 text-sm font-mono"
+              />
+              <Button type="submit" loading={joiningFamily}>
+                Join Family
+              </Button>
+            </div>
+            {joinError && (
+              <p className="text-xs text-[#C6382B] dark:text-[#FCA5A5]">{joinError}</p>
+            )}
+          </form>
+        </div>
       </Modal>
 
       {/* Edit Existing Member Access Modal */}

@@ -2,7 +2,14 @@ import React, { useMemo, useState } from 'react';
 import { FileSpreadsheet, FileText } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import { useHomeBase } from '../../context/HomeBaseContext';
-import { computeBudgetProgress, computeCategorySpending, formatCurrency } from '../../utils/finance';
+import {
+  buildDailyCashflowSeries,
+  buildMonthlyCashflowSeries,
+  computeBudgetProgress,
+  computeCategorySpending,
+  formatCurrency,
+} from '../../utils/finance';
+import { CashflowTrendChart, CategoryDonutChart } from '../charts/FinanceCharts';
 import { Button } from '../ui/Button';
 import { AnimatedNumber, SegmentedControl } from '../ui/GlassPrimitives';
 
@@ -13,6 +20,7 @@ export const ReportsView: React.FC = () => {
   const currency = household?.currency ?? 'NGN';
 
   const [preset, setPreset] = useState<DatePreset>('month');
+  const [chartWindow, setChartWindow] = useState<'period' | '6m'>('period');
   const todayStr = new Date().toISOString().slice(0, 10);
   const [customStart, setCustomStart] = useState(`${todayStr.slice(0, 7)}-01`);
   const [customEnd, setCustomEnd] = useState(todayStr);
@@ -46,24 +54,9 @@ export const ReportsView: React.FC = () => {
   const netBalance = totalIncome - totalExpense;
   const catSpending = computeCategorySpending(filteredTx);
 
-  const trendBars = useMemo(() => {
-    const byDate = new Map<string, { income: number; expense: number }>();
-    for (const tx of filteredTx) {
-      const d = tx.date.slice(0, 10);
-      const cur = byDate.get(d) || { income: 0, expense: 0 };
-      if (tx.type === 'income') cur.income += tx.amount;
-      else cur.expense += tx.amount;
-      byDate.set(d, cur);
-    }
-    return Array.from(byDate.entries())
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .slice(-8);
-  }, [filteredTx]);
-
-  const maxTrendVal = Math.max(
-    1,
-    ...trendBars.map(([, v]) => Math.max(v.income, v.expense))
-  );
+  const dailyCashflowPoints = useMemo(() => buildDailyCashflowSeries(filteredTx, 10), [filteredTx]);
+  const monthlyCashflowPoints = useMemo(() => buildMonthlyCashflowSeries(transactions, 6), [transactions]);
+  const activeCashflowPoints = chartWindow === '6m' ? monthlyCashflowPoints : dailyCashflowPoints;
 
   const exportCSV = () => {
     const headers = ['Date', 'Title', 'Type', 'Category', 'Amount', 'Payment Method', 'Recorded By'];
@@ -197,100 +190,38 @@ export const ReportsView: React.FC = () => {
       {/* Charts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <section className="lg:col-span-7 rounded-[26px] glass-panel p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="font-display text-base font-semibold text-[#0E131B] dark:text-[#F4F6FA]">
-              Income vs Expenses Trend
-            </h3>
-            <span className="text-xs text-[#556070] dark:text-[#98A3B3]">{filteredTx.length} transactions</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b glass-divider">
+            <span className="text-xs font-mono text-[#556070] dark:text-[#98A3B3]">
+              {chartWindow === '6m' ? 'Rolling 6-Month Cashflow' : `${filteredTx.length} transactions in range`}
+            </span>
+            <SegmentedControl
+              layoutId="reports-window-mode"
+              value={chartWindow}
+              onChange={setChartWindow}
+              options={[
+                { id: 'period', label: 'Period Daily' },
+                { id: '6m', label: '6-Month Trend' },
+              ]}
+            />
           </div>
-
-          {trendBars.length === 0 ? (
-            <p className="py-12 text-center text-sm text-[#556070] dark:text-[#98A3B3]">
-              No transaction data in this date range yet.
-            </p>
-          ) : (
-            <div className="pt-2">
-              <svg
-                viewBox="0 0 560 220"
-                className="w-full h-52 overflow-visible"
-                role="img"
-                aria-label="Income versus expense trend chart"
-              >
-                {trendBars.map(([dateStr, vals], i) => {
-                  const xBase = 24 + i * 66;
-                  const incH = Math.round((vals.income / maxTrendVal) * 150);
-                  const expH = Math.round((vals.expense / maxTrendVal) * 150);
-                  return (
-                    <g key={dateStr}>
-                      <rect
-                        x={xBase}
-                        y={175 - incH}
-                        width="20"
-                        height={Math.max(2, incH)}
-                        rx="6"
-                        fill="var(--hb-accent)"
-                      />
-                      <rect
-                        x={xBase + 24}
-                        y={175 - expH}
-                        width="20"
-                        height={Math.max(2, expH)}
-                        rx="6"
-                        fill="#D97706"
-                      />
-                      <text
-                        x={xBase + 22}
-                        y="196"
-                        textAnchor="middle"
-                        className="fill-[#556070] dark:fill-[#98A3B3] text-[10px] font-mono"
-                      >
-                        {dateStr.slice(5)}
-                      </text>
-                    </g>
-                  );
-                })}
-              </svg>
-              <div className="flex items-center gap-6 text-xs text-[#556070] dark:text-[#98A3B3] pt-2">
-                <span className="inline-flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: 'var(--hb-accent)' }} /> Income
-                </span>
-                <span className="inline-flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#D97706]" /> Expenses
-                </span>
-              </div>
-            </div>
-          )}
+          <CashflowTrendChart
+            points={activeCashflowPoints}
+            currency={currency}
+            title={chartWindow === '6m' ? '6-Month Income vs Expenses' : 'Income vs Expenses Trend'}
+          />
         </section>
 
         {/* Spending by Category */}
-        <section className="lg:col-span-5 rounded-[26px] glass-panel p-6 space-y-4">
-          <h3 className="font-display text-base font-semibold text-[#0E131B] dark:text-[#F4F6FA]">
-            Spending by Category
-          </h3>
-          {catSpending.length === 0 ? (
-            <p className="py-12 text-center text-sm text-[#556070] dark:text-[#98A3B3]">
-              No expenses in this period.
-            </p>
-          ) : (
-            <div className="space-y-3.5">
-              {catSpending.map((cat) => (
-                <div key={cat.category} className="space-y-1.5">
-                  <div className="flex justify-between text-xs gap-2">
-                    <span className="font-medium text-[#0E131B] dark:text-[#F4F6FA] truncate">{cat.category}</span>
-                    <span className="font-mono tabular-nums text-[#556070] dark:text-[#98A3B3] shrink-0">
-                      {formatCurrency(cat.amount, currency)} ({cat.share}%)
-                    </span>
-                  </div>
-                  <div className="h-2 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
-                    <div
-                      className="h-full rounded-full transition-[width] duration-400"
-                      style={{ width: `${cat.share}%`, backgroundColor: 'var(--hb-accent)' }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+        <section className="lg:col-span-5 rounded-[26px] glass-panel p-6 space-y-5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-display text-base font-semibold text-[#0E131B] dark:text-[#F4F6FA]">
+              Spending Breakdown
+            </h3>
+            <span className="text-xs font-mono text-[#556070] dark:text-[#98A3B3]">
+              {catSpending.length} categor{catSpending.length === 1 ? 'y' : 'ies'}
+            </span>
+          </div>
+          <CategoryDonutChart items={catSpending} currency={currency} />
         </section>
       </div>
 

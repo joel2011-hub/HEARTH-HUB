@@ -5,6 +5,7 @@ import {
   History,
   Pencil,
   Plus,
+  Receipt,
   Repeat,
   Search,
   Trash2,
@@ -17,6 +18,8 @@ import {
   type Transaction,
 } from '../../types/homebase';
 import { canLogRecurringForPeriod, formatCurrency, formatDisplayDate } from '../../utils/finance';
+import { FinancialCalendar } from '../finance/FinancialCalendar';
+import { FinanceScannerModal } from '../modals/FinanceScannerModal';
 import { Button } from '../ui/Button';
 import { SegmentedControl } from '../ui/GlassPrimitives';
 import { Modal } from '../ui/Modal';
@@ -38,7 +41,9 @@ export const TransactionsView: React.FC = () => {
   const dateFormat = household?.dateFormat ?? 'DD/MM/YYYY';
   const canRecord = can('recordExpenses');
 
-  const [activeTab, setActiveTab] = useState<'ledger' | 'recurring'>('ledger');
+  const [activeTab, setActiveTab] = useState<'ledger' | 'calendar' | 'recurring'>('ledger');
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scannerDefaultDate, setScannerDefaultDate] = useState<string | undefined>(undefined);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense'>('all');
   const [categoryFilter, setCategoryFilter] = useState('All');
@@ -88,13 +93,13 @@ export const TransactionsView: React.FC = () => {
       });
   }, [transactions, search, typeFilter, categoryFilter, sortBy]);
 
-  const openAddTx = () => {
+  const openAddTx = (presetDate?: string) => {
     setEditingTx(null);
     setTitle('');
     setAmount('');
     setType('expense');
     setCategory(EXPENSE_CATEGORIES[0]);
-    setDate(new Date().toISOString().slice(0, 10));
+    setDate(presetDate || new Date().toISOString().slice(0, 10));
     setPaymentMethod('Bank Transfer');
     setDescription('');
     setReceiptRef('');
@@ -170,23 +175,45 @@ export const TransactionsView: React.FC = () => {
             onChange={setActiveTab}
             options={[
               { id: 'ledger', label: `Transactions (${transactions.length})` },
+              { id: 'calendar', label: 'Calendar' },
               { id: 'recurring', label: `Recurring (${recurringPayments.length})` },
             ]}
           />
 
           {canRecord && (
-            <Button
-              size="sm"
-              onClick={() => (activeTab === 'ledger' ? openAddTx() : setRecModalOpen(true))}
-              icon={<Plus className="h-4 w-4" />}
-            >
-              {activeTab === 'ledger' ? 'Add Transaction' : 'Add Recurring'}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setScannerDefaultDate(undefined);
+                  setScannerOpen(true);
+                }}
+                icon={<Receipt className="h-4 w-4" />}
+              >
+                Scan Receipt / Slip
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => (activeTab === 'recurring' ? setRecModalOpen(true) : openAddTx())}
+                icon={<Plus className="h-4 w-4" />}
+              >
+                {activeTab === 'recurring' ? 'Add Recurring' : 'Add Transaction'}
+              </Button>
+            </div>
           )}
         </div>
       </div>
 
-      {activeTab === 'ledger' ? (
+      {activeTab === 'calendar' ? (
+        <FinancialCalendar
+          onAddTransactionForDate={(d) => openAddTx(d)}
+          onScanSlipForDate={(d) => {
+            setScannerDefaultDate(d);
+            setScannerOpen(true);
+          }}
+        />
+      ) : activeTab === 'ledger' ? (
         <>
           <div className="rounded-[26px] glass-panel p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
             <div className="md:col-span-4 relative">
@@ -640,6 +667,14 @@ export const TransactionsView: React.FC = () => {
           </div>
         </form>
       </Modal>
+      {/* Income & Expense Receipt / Slip Scanner */}
+      {canRecord && (
+        <FinanceScannerModal
+          open={scannerOpen}
+          onClose={() => setScannerOpen(false)}
+          defaultDate={scannerDefaultDate}
+        />
+      )}
     </div>
   );
 };

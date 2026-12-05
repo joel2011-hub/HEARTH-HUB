@@ -166,3 +166,83 @@ test('shopping duplicate detection and staff financial insight isolation', () =>
     assert.notEqual(ins.actionView, 'budget');
   }
 });
+
+test('daily/monthly cashflow graph series and calendar grid aggregate accurately', async () => {
+  const { buildDailyCashflowSeries, buildMonthlyCashflowSeries, buildMonthCalendarGrid } = await import('./finance');
+
+  const txs: Transaction[] = [
+    {
+      id: 't1',
+      title: 'Salary',
+      amount: 500000,
+      type: 'income',
+      category: 'Salary & Wages',
+      date: '2026-12-01',
+      paymentMethod: 'Bank Transfer',
+      recordedBy: 'u1',
+      recordedByName: 'Ada',
+    },
+    {
+      id: 't2',
+      title: 'Market Run',
+      amount: 45000,
+      type: 'expense',
+      category: 'Groceries',
+      date: '2026-12-05',
+      paymentMethod: 'Debit Card',
+      recordedBy: 'u1',
+      recordedByName: 'Ada',
+    },
+    {
+      id: 't3',
+      title: 'Refund',
+      amount: 5000,
+      type: 'income',
+      category: 'Other Income',
+      date: '2026-12-05',
+      paymentMethod: 'Bank Transfer',
+      recordedBy: 'u1',
+      recordedByName: 'Ada',
+    },
+  ];
+
+  const daily = buildDailyCashflowSeries(txs, 10);
+  assert.equal(daily.length, 2);
+  assert.equal(daily[0].net, 500000);
+  assert.equal(daily[1].income, 5000);
+  assert.equal(daily[1].expense, 45000);
+  assert.equal(daily[1].cumulativeNet, 460000);
+
+  const monthly = buildMonthlyCashflowSeries(txs, 3, new Date('2026-12-05T12:00:00Z'));
+  assert.equal(monthly.length, 3);
+  assert.equal(monthly[2].key, '2026-12');
+  assert.equal(monthly[2].income, 505000);
+  assert.equal(monthly[2].expense, 45000);
+
+  const rec: RecurringPayment = {
+    id: 'r1',
+    title: 'Fiber Internet',
+    amount: 21500,
+    type: 'expense',
+    category: 'Utilities',
+    frequency: 'monthly',
+    nextDueDate: '2026-12-28',
+    isActive: true,
+    createdBy: 'u1',
+  };
+
+  const grid = buildMonthCalendarGrid(2026, 11, txs, [rec], '2026-12-05');
+  assert.equal(grid.length, 42);
+  const dec5 = grid.find((c) => c.dateStr === '2026-12-05');
+  assert.ok(dec5);
+  assert.equal(dec5.isToday, true);
+  assert.equal(dec5.inCurrentMonth, true);
+  assert.equal(dec5.incomeTotal, 5000);
+  assert.equal(dec5.expenseTotal, 45000);
+  assert.equal(dec5.transactions.length, 2);
+
+  const dec28 = grid.find((c) => c.dateStr === '2026-12-28');
+  assert.ok(dec28);
+  assert.equal(dec28.dueRecurring.length, 1);
+  assert.equal(dec28.dueRecurring[0].title, 'Fiber Internet');
+});

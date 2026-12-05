@@ -169,3 +169,158 @@ export function computeSavingsPercentage(goal: SavingsGoal): number {
   if (goal.targetAmount <= 0) return 0;
   return Math.min(100, Math.round((goal.currentAmount / goal.targetAmount) * 100));
 }
+
+export interface CashflowPoint {
+  key: string;
+  label: string;
+  income: number;
+  expense: number;
+  net: number;
+  cumulativeNet: number;
+}
+
+export function buildDailyCashflowSeries(
+  transactions: Transaction[],
+  maxPoints = 14
+): CashflowPoint[] {
+  const map = new Map<string, { income: number; expense: number }>();
+  for (const tx of transactions) {
+    const d = (tx.date || '').slice(0, 10);
+    if (!d) continue;
+    const entry = map.get(d) || { income: 0, expense: 0 };
+    if (tx.type === 'income') entry.income += tx.amount;
+    else entry.expense += tx.amount;
+    map.set(d, entry);
+  }
+  const sorted = Array.from(map.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .slice(-maxPoints);
+
+  let running = 0;
+  return sorted.map(([dateStr, vals]) => {
+    const net = vals.income - vals.expense;
+    running += net;
+    return {
+      key: dateStr,
+      label: dateStr.slice(5),
+      income: vals.income,
+      expense: vals.expense,
+      net,
+      cumulativeNet: running,
+    };
+  });
+}
+
+export function buildMonthlyCashflowSeries(
+  transactions: Transaction[],
+  monthsCount = 6,
+  referenceDate: Date = new Date()
+): CashflowPoint[] {
+  const buckets: Array<{ key: string; label: string; income: number; expense: number }> = [];
+  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  for (let i = monthsCount - 1; i >= 0; i--) {
+    const d = new Date(referenceDate.getFullYear(), referenceDate.getMonth() - i, 1);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    buckets.push({
+      key: `${yyyy}-${mm}`,
+      label: `${monthNames[d.getMonth()]} ${String(yyyy).slice(2)}`,
+      income: 0,
+      expense: 0,
+    });
+  }
+
+  const bucketMap = new Map(buckets.map((b) => [b.key, b]));
+  for (const tx of transactions) {
+    const monthKey = (tx.date || '').slice(0, 7);
+    const target = bucketMap.get(monthKey);
+    if (!target) continue;
+    if (tx.type === 'income') target.income += tx.amount;
+    else target.expense += tx.amount;
+  }
+
+  let running = 0;
+  return buckets.map((b) => {
+    const net = b.income - b.expense;
+    running += net;
+    return {
+      key: b.key,
+      label: b.label,
+      income: b.income,
+      expense: b.expense,
+      net,
+      cumulativeNet: running,
+    };
+  });
+}
+
+export interface CalendarDayCell {
+  dateStr: string;
+  dayNumber: number;
+  inCurrentMonth: boolean;
+  isToday: boolean;
+  incomeTotal: number;
+  expenseTotal: number;
+  net: number;
+  transactions: Transaction[];
+  dueRecurring: RecurringPayment[];
+}
+
+export function buildMonthCalendarGrid(
+  year: number,
+  monthIndex0: number,
+  transactions: Transaction[],
+  recurringPayments: RecurringPayment[],
+  todayStr: string = new Date().toISOString().slice(0, 10)
+): CalendarDayCell[] {
+  const firstOfMonth = new Date(year, monthIndex0, 1);
+  const startWeekday = firstOfMonth.getDay(); // 0 = Sun ... 6 = Sat
+  const gridStart = new Date(year, monthIndex0, 1 - startWeekday);
+
+  const txByDate = new Map<string, Transaction[]>();
+  for (const tx of transactions) {
+    const d = (tx.date || '').slice(0, 10);
+    if (!d) continue;
+    const list = txByDate.get(d) || [];
+    list.push(tx);
+    txByDate.set(d, list);
+  }
+
+  const recByDate = new Map<string, RecurringPayment[]>();
+  for (const rec of recurringPayments) {
+    if (!rec.isActive) continue;
+    const d = (rec.nextDueDate || '').slice(0, 10);
+    if (!d) continue;
+    const list = recByDate.get(d) || [];
+    list.push(rec);
+    recByDate.set(d, list);
+  }
+
+  const cells: CalendarDayCell[] = [];
+  for (let i = 0; i < 42; i++) {
+    const cellDate = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
+    const yyyy = cellDate.getFullYear();
+    const mm = String(cellDate.getMonth() + 1).padStart(2, '0');
+    const dd = String(cellDate.getDate()).padStart(2, '0');
+    const dateStr = `${yyyy}-${mm}-${dd}`;
+    const dayTxs = txByDate.get(dateStr) || [];
+    const dueRec = recByDate.get(dateStr) || [];
+    const incomeTotal = dayTxs.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
+    const expenseTotal = dayTxs.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+
+    cells.push({
+      dateStr,
+      dayNumber: cellDate.getDate(),
+      inCurrentMonth: cellDate.getMonth() === monthIndex0 && cellDate.getFullYear() === year,
+      isToday: dateStr === todayStr,
+      incomeTotal,
+      expenseTotal,
+      net: incomeTotal - expenseTotal,
+      transactions: dayTxs,
+      dueRecurring: dueRec,
+    });
+  }
+
+  return cells;
+}

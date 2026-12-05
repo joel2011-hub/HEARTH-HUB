@@ -221,6 +221,116 @@ Return a structured JSON inspection report.`;
     }
   });
 
+  // AI Income & Expense Document / Receipt / Bank-Alert Scanner (Server-Side Gemini Vision & Text)
+  app.post('/api/scan-finance', async (req, res) => {
+    try {
+      const { imageBase64, mimeType, rawText, currency, today } = req.body ?? {};
+      const hasImage = typeof imageBase64 === 'string' && imageBase64.length >= 32;
+      const cleanText = typeof rawText === 'string' ? rawText.trim().slice(0, 8000) : '';
+
+      if (!hasImage && cleanText.length < 4) {
+        return res.status(400).json({
+          error: 'Upload a receipt/bank slip photo or paste a bank alert or invoice text to scan.',
+        });
+      }
+
+      if (hasImage) {
+        if (imageBase64.length > 10_000_000) {
+          return res.status(400).json({ error: 'Receipt image is too large (max 10MB).' });
+        }
+        if (typeof mimeType !== 'string' || !ALLOWED_IMAGE_MIMES.has(mimeType)) {
+          return res.status(400).json({ error: 'Unsupported image format. Please use JPEG, PNG, or WebP.' });
+        }
+      }
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        return res.status(503).json({
+          error: 'AI receipt scanner is not configured. Enter or edit transactions manually below.',
+          fallbackAvailable: true,
+        });
+      }
+
+      const defaultDate =
+        typeof today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(today)
+          ? today
+          : new Date().toISOString().slice(0, 10);
+      const currencyHint = typeof currency === 'string' && currency.length <= 6 ? currency : 'NGN';
+
+      const systemInstruction = `You are HomeBase Financial Document & Receipt Analyst.
+Extract ONLY real income and expense transactions clearly present in the supplied receipt, invoice, POS slip, payslip, or bank credit/debit alert.
+CRITICAL ACCURACY RULES:
+1. Never invent or guess amounts or merchants not visible in the image or text.
+2. If the input is blurry, unreadable, or contains no financial transaction data, set canAnalyze to false and explain in cannotAnalyzeReason.
+3. Classify each transaction's type strictly as "income" (credits, salary, refunds received, allowances, deposits, business revenue) or "expense" (debits, receipts, POS purchases, bills, transfers out).
+4. Map category strictly to one of:
+   - Expenses: "Groceries", "Food", "Kitchen supplies", "Cleaning supplies", "Utilities", "Transportation", "Education", "Healthcare", "Maintenance", "Household shopping", "Other"
+   - Income: "Salary & Wages", "Business Revenue", "Household Allowance", "Investments & Dividends", "Freelance & Consulting", "Other Income"
+5. Map paymentMethod to one of: "Bank Transfer", "Debit Card", "Cash", "Mobile Wallet", "Auto Debit".
+6. Format date strictly as YYYY-MM-DD (use ${defaultDate} if the document omits a date).`;
+
+      const promptText = `Analyze this financial document/slip (household currency: ${currencyHint}, default date: ${defaultDate}).${
+        cleanText ? `\n\nDocument / Bank Alert Text:\n${cleanText}` : ''
+      }\n\nExtract all detected income and expense transactions into structured JSON.`;
+
+      const parts: Array<
+        { inlineData: { mimeType: string; data: string } } | { text: string }
+      > = [];
+      if (hasImage) {
+        parts.push({
+          inlineData: {
+            mimeType: mimeType as string,
+            data: imageBase64 as string,
+          },
+        });
+      }
+      parts.push({ text: promptText });
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: { parts },
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              canAnalyze: { type: Type.BOOLEAN },
+              cannotAnalyzeReason: { type: Type.STRING },
+              summary: { type: Type.STRING },
+              detectedTransactions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    title: { type: Type.STRING },
+                    amount: { type: Type.NUMBER },
+                    type: { type: Type.STRING },
+                    category: { type: Type.STRING },
+                    date: { type: Type.STRING },
+                    paymentMethod: { type: Type.STRING },
+                    description: { type: Type.STRING },
+                    confidence: { type: Type.NUMBER },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      const outText = (response.text ?? '{}').trim();
+      const parsed = JSON.parse(outText);
+      return res.json(parsed);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Receipt scan failed';
+      return res.status(502).json({
+        error: `Could not complete AI receipt scan (${message}). You can enter transactions manually below.`,
+        fallbackAvailable: true,
+      });
+    }
+  });
+
   // Vite dev middleware or static build
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');

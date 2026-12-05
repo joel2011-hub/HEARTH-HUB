@@ -15,6 +15,7 @@ import {
   deleteShoppingItemCloud,
   deleteTransactionCloud,
   ensureUserProfile,
+  fetchInviteByIdCloud,
   makeSafeId,
   markNotificationReadCloud,
   saveScanSessionCloud,
@@ -98,6 +99,8 @@ interface HomeBaseContextValue {
     invites: Array<{ email: string; displayName: string; role: 'member' | 'staff' }>;
   }) => Promise<void>;
   acceptInvite: (invite: HouseholdInvite) => Promise<void>;
+  joinHouseholdByCode: (codeOrLink: string) => Promise<void>;
+  refreshPendingInvites: () => Promise<void>;
   // Permissions helper
   can: (perm: keyof MemberPermissions) => boolean;
   isStaff: boolean;
@@ -137,7 +140,7 @@ interface HomeBaseContextValue {
   logRecurringOccurrence: (recurringId: string) => Promise<void>;
   saveSavingsGoal: (goal: Omit<SavingsGoal, 'id' | 'createdBy' | 'contributions'> & { id?: string }) => Promise<void>;
   recordSavingsMovement: (goalId: string, amount: number, type: 'deposit' | 'withdrawal', note?: string) => Promise<void>;
-  inviteHouseholdUser: (payload: { email: string; displayName: string; role: 'member' | 'staff'; permissions?: MemberPermissions }) => Promise<void>;
+  inviteHouseholdUser: (payload: { email: string; displayName: string; role: 'member' | 'staff'; permissions?: MemberPermissions }) => Promise<HouseholdInvite | null>;
   updateMemberAccess: (memberId: string, role: UserRole, permissions: MemberPermissions, status: 'active' | 'suspended') => Promise<void>;
   updateHouseholdSettings: (updates: Partial<Pick<Household, 'name' | 'currency' | 'dateFormat' | 'language' | 'theme' | 'accentColor' | 'budgetAlertThresholds'>>) => Promise<void>;
   markNotificationRead: (notifId: string) => Promise<void>;
@@ -179,6 +182,23 @@ export function extractReadableError(err: unknown, fallback = 'Something went wr
     // Plain Error message
   }
   return err.message || fallback;
+}
+
+const INVITE_CODE_SESSION_KEY = 'homebase_pending_invite_code';
+
+export function parseInviteCode(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    if (trimmed.includes('://') || trimmed.includes('?invite=')) {
+      const url = new URL(trimmed.startsWith('http') ? trimmed : `https://homebase.local/${trimmed.replace(/^\/+/, '')}`);
+      const q = url.searchParams.get('invite');
+      if (q) return q.trim();
+    }
+  } catch {
+    // Fall back to direct string parsing
+  }
+  return trimmed;
 }
 
 export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -275,13 +295,52 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
   }, []);
 
-  // Check ?autostart=1 on mount
+  // Check ?autostart=1 and ?invite=... on mount
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const inviteCode = params.get('invite');
+    if (inviteCode && inviteCode.trim()) {
+      try {
+        sessionStorage.setItem(INVITE_CODE_SESSION_KEY, inviteCode.trim());
+      } catch {
+        // ignore storage failure
+      }
+    }
     if (params.get('autostart') === '1') {
       enterPreviewMode();
     }
   }, [enterPreviewMode]);
+
+  const loadPendingInvitesForUser = useCallback(async (email: string | null | undefined) => {
+    const list: HouseholdInvite[] = [];
+    if (email) {
+      try {
+        const byEmail = await checkPendingInvites(email);
+        for (const inv of byEmail) {
+          if (!list.some((x) => x.id === inv.id)) list.push(inv);
+        }
+      } catch (inviteErr) {
+        console.error(inviteErr);
+      }
+    }
+    let urlCode = '';
+    try {
+      urlCode = sessionStorage.getItem(INVITE_CODE_SESSION_KEY) || '';
+    } catch {
+      urlCode = '';
+    }
+    if (urlCode) {
+      try {
+        const byId = await fetchInviteByIdCloud(urlCode);
+        if (byId && byId.status === 'pending' && !list.some((x) => x.id === byId.id)) {
+          list.unshift(byId);
+        }
+      } catch {
+        // Ignore if invite belongs to a different email or does not exist
+      }
+    }
+    setPendingInvites(list);
+  }, []);
 
   // Firebase Auth subscription
   useEffect(() => {
@@ -297,16 +356,8 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           });
           if (hid) {
             setCloudHouseholdId(hid);
-            setPendingInvites([]);
-          } else if (user.email) {
-            try {
-              const invs = await checkPendingInvites(user.email);
-              setPendingInvites(invs);
-            } catch (inviteErr) {
-              console.error(inviteErr);
-              setPendingInvites([]);
-            }
           }
+          await loadPendingInvitesForUser(user.email);
         } catch (err) {
           console.error(err);
           pushToast(extractReadableError(err, 'Unable to initialize your Google profile.'), 'error');
@@ -320,7 +371,7 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setAuthReady(true);
     });
     return unsub;
-  }, [pushToast]);
+  }, [pushToast, loadPendingInvitesForUser]);
 
   // Cloud Firestore real-time listeners (strictly gated & role-aware!)
   useEffect(() => {
@@ -905,11 +956,54 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         email: authUser.email || '',
         displayName: authUser.displayName || authUser.email?.split('@')[0] || 'Member',
       });
-      setPendingInvites([]);
+      try {
+        sessionStorage.removeItem(INVITE_CODE_SESSION_KEY);
+      } catch {
+        // ignore
+      }
+      setPendingInvites((prev) => prev.filter((i) => i.id !== invite.id));
       setCloudHouseholdId(invite.householdId);
+      setActiveView('overview');
       pushToast(`Joined ${invite.householdName} as ${invite.role}.`, 'success');
     },
     [authUser, pushToast]
+  );
+
+  const refreshPendingInvites = useCallback(async () => {
+    if (!authUser || isPreviewMode) return;
+    await loadPendingInvitesForUser(authUser.email);
+  }, [authUser, isPreviewMode, loadPendingInvitesForUser]);
+
+  const joinHouseholdByCode = useCallback(
+    async (codeOrLink: string) => {
+      const code = parseInviteCode(codeOrLink);
+      if (!code) {
+        throw new Error('Enter a valid invite code or paste the join family link.');
+      }
+      if (isPreviewMode) {
+        const match = previewInvites.find((i) => i.id === code && i.status === 'pending');
+        if (!match) {
+          throw new Error('No pending preview invitation matched that code.');
+        }
+        setPreviewInvites((prev) =>
+          prev.map((i) => (i.id === match.id ? { ...i, status: 'accepted' } : i))
+        );
+        pushToast(`Joined ${match.householdName} in preview mode.`, 'success');
+        return;
+      }
+      if (!authUser) {
+        throw new Error('Please sign in with Google before joining a household.');
+      }
+      const inv = await fetchInviteByIdCloud(code);
+      if (!inv) {
+        throw new Error('Invitation not found. Double-check the invite code or ask the admin to resend it.');
+      }
+      if (inv.status !== 'pending') {
+        throw new Error(`This invitation has already been ${inv.status}.`);
+      }
+      await acceptInvite(inv);
+    },
+    [isPreviewMode, previewInvites, authUser, acceptInvite, pushToast]
   );
 
   const saveInventoryItem: HomeBaseContextValue['saveInventoryItem'] = useCallback(
@@ -1690,7 +1784,7 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const inviteHouseholdUser: HomeBaseContextValue['inviteHouseholdUser'] = useCallback(
     async ({ email, displayName, role, permissions }) => {
-      if (!household || !currentMember || !isAdmin) return;
+      if (!household || !currentMember || !isAdmin) return null;
       const perms = permissions || DEFAULT_PERMISSIONS_BY_ROLE[role];
       const invite: HouseholdInvite = {
         id: makeSafeId('inv'),
@@ -1731,6 +1825,7 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         isFinancial: false,
       });
       pushToast(`Invitation created for ${invite.email}.`, 'success');
+      return invite;
     },
     [household, currentMember, isAdmin, isPreviewMode, commitPreview, recordActivityAndNotify, pushToast]
   );
@@ -1820,6 +1915,8 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     switchPreviewMember,
     completeOnboarding,
     acceptInvite,
+    joinHouseholdByCode,
+    refreshPendingInvites,
     can,
     isStaff,
     isAdmin,

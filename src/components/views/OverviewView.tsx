@@ -2,9 +2,11 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  Calendar,
   Camera,
   CheckCircle2,
   Package,
+  Receipt,
   ShoppingBag,
   SlidersHorizontal,
   TrendingUp,
@@ -13,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useHomeBase } from '../../context/HomeBaseContext';
 import {
+  buildMonthlyCashflowSeries,
   computeCategorySpending,
   computeFinancialSummary,
   formatCurrency,
@@ -20,6 +23,8 @@ import {
 } from '../../utils/finance';
 import { generateSmartInsights } from '../../utils/insights';
 import { computeShoppingSummary, INVENTORY_STATUS_META } from '../../utils/inventory';
+import { CashflowTrendChart, CategoryDonutChart } from '../charts/FinanceCharts';
+import { FinanceScannerModal } from '../modals/FinanceScannerModal';
 import { Button } from '../ui/Button';
 import { AnimatedNumber, ProgressRing } from '../ui/GlassPrimitives';
 import { Modal } from '../ui/Modal';
@@ -36,13 +41,19 @@ export const OverviewView: React.FC = () => {
     budgets,
     recurringPayments,
     activityLogs,
+    pendingInvites,
+    acceptInvite,
     isStaff,
+    can,
     setActiveView,
     widgets,
     updateWidgets,
   } = useHomeBase();
 
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [financeScannerOpen, setFinanceScannerOpen] = useState(false);
+  const [acceptingInviteId, setAcceptingInviteId] = useState<string | null>(null);
+  const canRecordFinances = !isStaff && can('recordExpenses');
   const currency = household?.currency ?? 'NGN';
   const dateFormat = household?.dateFormat ?? 'DD/MM/YYYY';
 
@@ -67,6 +78,34 @@ export const OverviewView: React.FC = () => {
 
     return (
       <div className="space-y-6">
+        {pendingInvites.length > 0 && (
+          <div className="rounded-[24px] glass-panel p-4 sm:p-5 border border-[var(--hb-accent)]/30 space-y-3">
+            <p className="text-xs font-mono uppercase tracking-[0.12em] text-[var(--hb-accent)]">
+              Pending Family Invitation
+            </p>
+            {pendingInvites.map((inv) => (
+              <div key={inv.id} className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm font-medium text-[#0E131B] dark:text-[#F4F6FA]">
+                  Join <strong>{inv.householdName}</strong> as {inv.role === 'staff' ? 'Household Staff' : 'Family Member'}
+                </p>
+                <Button
+                  size="sm"
+                  loading={acceptingInviteId === inv.id}
+                  onClick={async () => {
+                    setAcceptingInviteId(inv.id);
+                    try {
+                      await acceptInvite(inv);
+                    } finally {
+                      setAcceptingInviteId(null);
+                    }
+                  }}
+                >
+                  Accept & Join Family
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="relative overflow-hidden rounded-[28px] glass-panel p-6 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div
             aria-hidden="true"
@@ -207,7 +246,8 @@ export const OverviewView: React.FC = () => {
   const attentionItems = inventory.filter((i) => i.status !== 'available');
 
   const finSummary = computeFinancialSummary(transactions, budgets);
-  const categoryBreakdown = computeCategorySpending(transactions).slice(0, 5);
+  const categoryBreakdown = computeCategorySpending(transactions).slice(0, 6);
+  const monthlyCashflow = buildMonthlyCashflowSeries(transactions, 6);
   const shoppingSummary = computeShoppingSummary(shoppingList);
   const upcomingRecurring = recurringPayments.filter((r) => r.isActive).slice(0, 3);
 
@@ -219,6 +259,35 @@ export const OverviewView: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {pendingInvites.length > 0 && (
+        <div className="rounded-[24px] glass-panel p-4 sm:p-5 border border-[var(--hb-accent)]/30 space-y-3">
+          <p className="text-xs font-mono uppercase tracking-[0.12em] text-[var(--hb-accent)]">
+            Pending Family Invitation
+          </p>
+          {pendingInvites.map((inv) => (
+            <div key={inv.id} className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm font-medium text-[#0E131B] dark:text-[#F4F6FA]">
+                Join <strong>{inv.householdName}</strong> as{' '}
+                {inv.role === 'staff' ? 'Household Staff' : 'Family Member'}
+              </p>
+              <Button
+                size="sm"
+                loading={acceptingInviteId === inv.id}
+                onClick={async () => {
+                  setAcceptingInviteId(inv.id);
+                  try {
+                    await acceptInvite(inv);
+                  } finally {
+                    setAcceptingInviteId(null);
+                  }
+                }}
+              >
+                Accept & Join Family
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
       {/* Top Spatial Header & Telemetry Gauges */}
       <div className="relative overflow-hidden rounded-[28px] glass-panel p-6 sm:p-7">
         <div
@@ -387,9 +456,29 @@ export const OverviewView: React.FC = () => {
                     </p>
                   </div>
                 </div>
-                <Button size="sm" variant="secondary" onClick={() => setActiveView('budget')}>
-                  Manage Budgets
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {canRecordFinances && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setFinanceScannerOpen(true)}
+                      icon={<Receipt className="h-3.5 w-3.5" />}
+                    >
+                      Scan Slip
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setActiveView('transactions')}
+                    icon={<Calendar className="h-3.5 w-3.5" />}
+                  >
+                    Ledger & Calendar
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => setActiveView('budget')}>
+                    Manage Budgets
+                  </Button>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-4 border-y glass-divider">
@@ -436,38 +525,21 @@ export const OverviewView: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {/* Spending by Category */}
+                {/* Spending by Category Donut */}
                 <div className="space-y-3">
-                  <h4 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#556070] dark:text-[#98A3B3]">
-                    Spending by Category
-                  </h4>
-                  {categoryBreakdown.length === 0 ? (
-                    <p className="text-xs text-[#556070] dark:text-[#98A3B3]">No expenses recorded yet.</p>
-                  ) : (
-                    <div className="space-y-3">
-                      {categoryBreakdown.map((cat) => (
-                        <div key={cat.category} className="space-y-1.5">
-                          <div className="flex items-center justify-between text-xs gap-2">
-                            <span className="font-medium text-[#0E131B] dark:text-[#F4F6FA] truncate">
-                              {cat.category}
-                            </span>
-                            <span className="font-mono tabular-nums text-[#556070] dark:text-[#98A3B3] shrink-0">
-                              {formatCurrency(cat.amount, currency)} · {cat.share}%
-                            </span>
-                          </div>
-                          <div className="h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
-                            <div
-                              className="h-full rounded-full transition-[width] duration-500"
-                              style={{
-                                width: `${Math.min(100, cat.share)}%`,
-                                backgroundColor: 'var(--hb-accent)',
-                              }}
-                            />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#556070] dark:text-[#98A3B3]">
+                      Spending by Category
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('reports')}
+                      className="text-xs font-semibold text-[var(--hb-accent)] hover:underline cursor-pointer"
+                    >
+                      Full Graphs
+                    </button>
+                  </div>
+                  <CategoryDonutChart items={categoryBreakdown} currency={currency} />
                 </div>
 
                 {/* Recent Transactions */}
@@ -509,6 +581,14 @@ export const OverviewView: React.FC = () => {
                     </div>
                   )}
                 </div>
+              </div>
+
+              <div className="pt-5 border-t glass-divider">
+                <CashflowTrendChart
+                  points={monthlyCashflow}
+                  currency={currency}
+                  title="6-Month Income vs Expenses"
+                />
               </div>
 
               {upcomingRecurring.length > 0 && (
@@ -752,6 +832,10 @@ export const OverviewView: React.FC = () => {
           </div>
         </div>
       </Modal>
+
+      {canRecordFinances && (
+        <FinanceScannerModal open={financeScannerOpen} onClose={() => setFinanceScannerOpen(false)} />
+      )}
     </div>
   );
 };

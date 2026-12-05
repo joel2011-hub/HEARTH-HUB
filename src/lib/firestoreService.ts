@@ -139,17 +139,36 @@ export async function ensureUserProfile(user: {
 
 export async function checkPendingInvites(email: string): Promise<HouseholdInvite[]> {
   const path = 'invites';
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail) return [];
   try {
     const q = query(
       collection(db, 'invites'),
-      where('email', '==', email.toLowerCase()),
+      where('email', '==', cleanEmail),
       where('status', '==', 'pending'),
       limit(10)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as HouseholdInvite);
+    return snap.docs.map((d) => ({
+      ...(d.data() as HouseholdInvite),
+      id: d.id,
+    }));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function fetchInviteByIdCloud(inviteId: string): Promise<HouseholdInvite | null> {
+  const cleanId = inviteId.trim();
+  if (!cleanId) return null;
+  const path = `invites/${cleanId}`;
+  try {
+    const snap = await getDoc(doc(db, 'invites', cleanId));
+    if (!snap.exists()) return null;
+    const data = snap.data() as HouseholdInvite;
+    return { ...data, id: snap.id };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
   }
 }
 

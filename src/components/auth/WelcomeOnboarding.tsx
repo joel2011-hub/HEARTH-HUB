@@ -1,8 +1,23 @@
-import React, { useState } from 'react';
-import { AlertCircle, ArrowRight, Camera, Check, Plus, ShieldCheck, ShoppingBag, Trash2, Users, Wallet, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowRight,
+  Camera,
+  Check,
+  KeyRound,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  ShoppingBag,
+  Trash2,
+  Users,
+  Wallet,
+  X,
+} from 'lucide-react';
 import { motion } from 'motion/react';
 import { extractReadableError, useHomeBase } from '../../context/HomeBaseContext';
 import { Button } from '../ui/Button';
+import { SegmentedControl } from '../ui/GlassPrimitives';
 
 export const WelcomeOnboarding: React.FC = () => {
   const {
@@ -13,11 +28,31 @@ export const WelcomeOnboarding: React.FC = () => {
     enterPreviewMode,
     completeOnboarding,
     acceptInvite,
+    joinHouseholdByCode,
+    refreshPendingInvites,
     signOutUser,
     pushToast,
   } = useHomeBase();
 
+  const [onboardingTab, setOnboardingTab] = useState<'create' | 'join'>(
+    pendingInvites.length > 0 ? 'join' : 'create'
+  );
   const [step, setStep] = useState<number>(1);
+
+  useEffect(() => {
+    if (pendingInvites.length > 0) {
+      setOnboardingTab('join');
+    }
+  }, [pendingInvites.length]);
+
+  const hasInviteUrlParam = (() => {
+    try {
+      const p = new URLSearchParams(window.location.search);
+      return Boolean(p.get('invite') || sessionStorage.getItem('homebase_pending_invite_code'));
+    } catch {
+      return false;
+    }
+  })();
   const [householdName, setHouseholdName] = useState('Our Family Home');
   const [groceryBudget, setGroceryBudget] = useState('100000');
   const [loadStarter, setLoadStarter] = useState(true);
@@ -27,6 +62,8 @@ export const WelcomeOnboarding: React.FC = () => {
   const [inviteRole, setInviteRole] = useState<'member' | 'staff'>('member');
   const [submitting, setSubmitting] = useState(false);
   const [acceptingInviteId, setAcceptingInviteId] = useState<string | null>(null);
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [joiningByCode, setJoiningByCode] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   if (mode === 'loading') {
@@ -69,6 +106,14 @@ export const WelcomeOnboarding: React.FC = () => {
             className="lg:col-span-6 flex flex-col justify-center space-y-8"
           >
             <div className="space-y-4">
+              {hasInviteUrlParam && (
+                <div className="rounded-2xl glass-subtle border border-[var(--hb-accent)]/35 p-3.5 text-xs text-[#0E131B] dark:text-[#F4F6FA] flex items-center gap-2.5">
+                  <KeyRound className="h-4 w-4 text-[var(--hb-accent)] shrink-0" />
+                  <span>
+                    You opened a <strong>Join Family</strong> invitation link. Sign in with your invited Google email to accept and enter the household.
+                  </span>
+                </div>
+              )}
               <p className="text-xs font-mono tracking-widest text-[var(--hb-accent)] uppercase">
                 Spatial Household Operating System
               </p>
@@ -185,6 +230,21 @@ export const WelcomeOnboarding: React.FC = () => {
     }
   };
 
+  const handleJoinWithCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setJoiningByCode(true);
+    try {
+      await joinHouseholdByCode(joinCodeInput);
+    } catch (err) {
+      const msg = extractReadableError(err, 'Could not join household using that invite code.');
+      setErrorMsg(msg);
+      pushToast(msg, 'error');
+    } finally {
+      setJoiningByCode(false);
+    }
+  };
+
   const stepsMeta = [
     { num: 1, title: 'Household Setup' },
     { num: 2, title: 'Family & Staff' },
@@ -241,8 +301,33 @@ export const WelcomeOnboarding: React.FC = () => {
           </div>
         )}
 
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <SegmentedControl
+            layoutId="onboarding-mode"
+            value={onboardingTab}
+            onChange={setOnboardingTab}
+            options={[
+              { id: 'create', label: 'Create Household' },
+              {
+                id: 'join',
+                label: pendingInvites.length > 0 ? `Join a Family (${pendingInvites.length})` : 'Join a Family',
+              },
+            ]}
+          />
+          {onboardingTab === 'join' && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={refreshPendingInvites}
+              icon={<RefreshCw className="h-3.5 w-3.5" />}
+            >
+              Check Invites
+            </Button>
+          )}
+        </div>
+
         {pendingInvites.length > 0 && (
-          <div className="rounded-2xl glass-subtle p-4 space-y-3">
+          <div className="rounded-2xl glass-subtle p-4 space-y-3 border border-[var(--hb-accent)]/30">
             <p className="text-sm font-semibold text-[var(--hb-accent)]">
               You have a pending household invitation!
             </p>
@@ -265,6 +350,52 @@ export const WelcomeOnboarding: React.FC = () => {
             ))}
           </div>
         )}
+
+        {onboardingTab === 'join' ? (
+          <div className="space-y-5">
+            <div className="flex items-start gap-3">
+              <div
+                className="h-10 w-10 rounded-2xl flex items-center justify-center text-[var(--hb-accent)] shrink-0"
+                style={{ background: 'var(--hb-accent-soft)' }}
+              >
+                <KeyRound className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="font-display text-lg font-semibold">Join an Existing Family</h2>
+                <p className="text-sm text-[#556070] dark:text-[#98A3B3] mt-0.5">
+                  Ask your family admin to invite <strong>{authUser?.email}</strong>, or paste the Join Family link or invite code they shared with you.
+                </p>
+              </div>
+            </div>
+
+            {pendingInvites.length === 0 && (
+              <div className="rounded-2xl glass-subtle p-4 text-xs text-[#556070] dark:text-[#98A3B3]">
+                No pending invitations were found automatically for <strong>{authUser?.email}</strong> yet. Click <strong>Check Invites</strong> after they send one, or paste the code below.
+              </div>
+            )}
+
+            <form onSubmit={handleJoinWithCode} className="space-y-3">
+              <label htmlFor="onboard-join-code" className="block text-xs font-medium">
+                Invite Code or Join Link
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <input
+                  id="onboard-join-code"
+                  type="text"
+                  required
+                  value={joinCodeInput}
+                  onChange={(e) => setJoinCodeInput(e.target.value)}
+                  placeholder="Paste https://.../?invite=inv-... or inv-..."
+                  className="flex-1 rounded-2xl glass-input px-4 py-2.5 text-sm font-mono"
+                />
+                <Button type="submit" loading={joiningByCode}>
+                  Join Family
+                </Button>
+              </div>
+            </form>
+          </div>
+        ) : (
+        <>
 
         {/* Step Indicator */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -504,6 +635,8 @@ export const WelcomeOnboarding: React.FC = () => {
             )}
           </div>
         </div>
+        </>
+        )}
       </div>
     </div>
   );
