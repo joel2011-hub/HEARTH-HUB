@@ -396,7 +396,7 @@ export const ShoppingListView: React.FC = () => {
             No items in this shopping list view
           </p>
           <p className="text-sm text-[#556070] dark:text-[#98A3B3]">
-            Add products from the Market & Supermarket catalogue or confirm missing shelf items from AI Scanner.
+            Add products from the Market & Supermarket catalogue or confirm missing shelf items from Photo Scanner.
           </p>
         </div>
       ) : (

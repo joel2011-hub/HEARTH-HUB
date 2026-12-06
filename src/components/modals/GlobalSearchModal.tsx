@@ -200,7 +200,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ open, onCl
   const quickActions: Array<{ label: string; view: NavSection; icon: React.ReactNode }> = [
     { label: 'Overview', view: 'overview', icon: <LayoutDashboard className="h-3.5 w-3.5" /> },
     { label: 'Catalogue', view: 'catalogue', icon: <Store className="h-3.5 w-3.5" /> },
-    { label: 'AI Scanner', view: 'scanner', icon: <Camera className="h-3.5 w-3.5" /> },
+    { label: 'Photo Scanner', view: 'scanner', icon: <Camera className="h-3.5 w-3.5" /> },
     { label: 'Shopping List', view: 'shopping', icon: <CheckCircle2 className="h-3.5 w-3.5" /> },
     { label: 'Notifications', view: 'notifications', icon: <Bell className="h-3.5 w-3.5" /> },
   ];

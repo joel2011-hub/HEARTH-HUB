@@ -1,12 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Barcode,
   Camera,
   Check,
   CheckCircle2,
   Eye,
-  EyeOff,
+  FileText,
   HelpCircle,
   Loader2,
   ShoppingBag,
@@ -15,32 +14,17 @@ import {
   VideoOff,
 } from 'lucide-react';
 import { useHomeBase } from '../../context/HomeBaseContext';
-import {
-  type ScanDetectedItem,
-  type ScanPartialItem,
-  type ScanSession,
-  type ScanSuspectedMissing,
-  type ScanUncertainItem,
-} from '../../types/homebase';
+import { type ScanSession } from '../../types/homebase';
+import { runLocalOcrOnImages } from '../../utils/browserOcr';
 import { formatDisplayDate } from '../../utils/finance';
+import { analyzeKitchenOcrText } from '../../utils/offlineScanner';
 import { Button } from '../ui/Button';
-
-interface ApiScanResponse {
-  canAnalyze?: boolean;
-  cannotAnalyzeReason?: string;
-  summary?: string;
-  detectedItems?: ScanDetectedItem[];
-  partiallyHidden?: ScanPartialItem[];
-  uncertainItems?: ScanUncertainItem[];
-  suspectedMissing?: ScanSuspectedMissing[];
-  error?: string;
-  fallbackAvailable?: boolean;
-}
 
 export const ScannerView: React.FC = () => {
   const {
     inventory,
     scans,
+    catalogProducts,
     productCategories,
     household,
     currentMember,
@@ -57,20 +41,11 @@ export const ScannerView: React.FC = () => {
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
-  const [previewMime, setPreviewMime] = useState<string>('image/jpeg');
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisStep, setAnalysisStep] = useState('');
-  const [aiError, setAiError] = useState('');
-
-  // Barcode support
-  const [barcodeInput, setBarcodeInput] = useState('');
-  const [barcodeLoading, setBarcodeLoading] = useState(false);
-  const [barcodeResult, setBarcodeResult] = useState<{
-    barcode: string;
-    name: string;
-    brand: string;
-    quantityHint: string;
-  } | null>(null);
+  const [scanNotice, setScanNotice] = useState('');
+  const [extractedOcrText, setExtractedOcrText] = useState('');
+  const [showOcrText, setShowOcrText] = useState(false);
 
   // Active Scan Report
   const [activeScan, setActiveScan] = useState<ScanSession | null>(null);
@@ -131,40 +106,21 @@ export const ScannerView: React.FC = () => {
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
-    let detectedBarcode: string | undefined;
-    if ('BarcodeDetector' in window) {
-      try {
-        // @ts-expect-error BarcodeDetector is experimental in standard TS DOM lib
-        const detector = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] });
-        const codes = await detector.detect(canvas);
-        const rawCode = codes?.[0]?.rawValue;
-        if (typeof rawCode === 'string' && rawCode.length > 0) {
-          detectedBarcode = rawCode;
-          setBarcodeInput(rawCode);
-        }
-      } catch {
-        // ignore if unsupported format
-      }
-    }
-
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
     setPreviewDataUrl(dataUrl);
-    setPreviewMime('image/jpeg');
     stopCamera();
-    await analyzeImage(dataUrl, 'image/jpeg', 'camera', detectedBarcode);
+    await analyzeImageOffline(dataUrl, 'camera');
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const mime = file.type === 'image/png' || file.type === 'image/webp' ? file.type : 'image/jpeg';
     const reader = new FileReader();
     reader.onload = async () => {
       const dataUrl = String(reader.result || '');
       setPreviewDataUrl(dataUrl);
-      setPreviewMime(mime);
       stopCamera();
-      await analyzeImage(dataUrl, mime, 'upload');
+      await analyzeImageOffline(dataUrl, 'upload');
     };
     reader.readAsDataURL(file);
   };
@@ -177,9 +133,8 @@ export const ScannerView: React.FC = () => {
       reader.onload = async () => {
         const dataUrl = String(reader.result || '');
         setPreviewDataUrl(dataUrl);
-        setPreviewMime('image/jpeg');
         stopCamera();
-        await analyzeImage(dataUrl, 'image/jpeg', 'upload');
+        await analyzeImageOffline(dataUrl, 'upload');
       };
       reader.readAsDataURL(blob);
     } catch {
@@ -187,118 +142,58 @@ export const ScannerView: React.FC = () => {
     }
   };
 
-  const analyzeImage = async (
-    dataUrl: string,
-    mimeType: string,
-    mode: 'camera' | 'upload',
-    barcodeHint?: string
-  ) => {
-    const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+  const analyzeImageOffline = async (dataUrl: string, mode: 'camera' | 'upload') => {
     setAnalyzing(true);
-    setAiError('');
+    setScanNotice('');
+    setExtractedOcrText('');
     setActiveScan(null);
     setSelectedMissingNames(new Set());
-    setAnalysisStep('Inspecting kitchen photograph and comparing against inventory...');
+    setAnalysisStep('Reading package labels from photo locally (no AI)...');
 
     try {
-      const response = await fetch('/api/scan-kitchen', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageBase64: base64,
-          mimeType,
-          barcodeHint,
-          inventoryItems: inventory.map((i) => ({
-            id: i.id,
-            name: i.name,
-            category: i.category,
-            quantity: i.quantity,
-            unit: i.unit,
-            status: i.status,
-          })),
-        }),
+      const rawText = await runLocalOcrOnImages([dataUrl], ({ progress }) => {
+        setAnalysisStep(`Reading photo labels offline (${progress}%)...`);
       });
 
-      const data = (await response.json()) as ApiScanResponse;
+      setExtractedOcrText(rawText);
+      const report = analyzeKitchenOcrText(rawText, catalogProducts, inventory);
 
-      if (!response.ok || data.error) {
-        setAiError(data.error || 'AI vision could not analyze this photo. Use manual confirmation below.');
-        const fallbackSession = await recordScanSession({
-          mode: 'manual',
-          summary: data.error || 'Manual kitchen inspection fallback',
-          detectedItems: [],
-          partiallyHidden: [],
-          uncertainItems: [],
-          suspectedMissing: [],
-          confirmedMissing: [],
-          status: 'manual_fallback',
-        });
-        setActiveScan(fallbackSession);
-        return;
-      }
-
-      if (data.canAnalyze === false) {
-        setAiError(
-          data.cannotAnalyzeReason ||
-            'The supplied image was unclear or did not show identifiable kitchen supplies. Please retake or confirm manually below.'
-        );
-        const unclearSession = await recordScanSession({
-          mode,
-          summary: data.cannotAnalyzeReason || 'Image unclear — manual confirmation requested',
-          detectedItems: [],
-          partiallyHidden: [],
-          uncertainItems: [],
-          suspectedMissing: [],
-          confirmedMissing: [],
-          status: 'manual_fallback',
-        });
-        setActiveScan(unclearSession);
-        return;
-      }
-
-      const suspected = data.suspectedMissing || [];
       const created = await recordScanSession({
         mode,
-        summary: data.summary || 'Kitchen shelf analyzed against recorded inventory.',
-        detectedItems: data.detectedItems || [],
-        partiallyHidden: data.partiallyHidden || [],
-        uncertainItems: data.uncertainItems || [],
-        suspectedMissing: suspected,
+        summary: report.summary,
+        detectedItems: report.detectedItems,
+        partiallyHidden: report.partiallyHidden,
+        uncertainItems: report.uncertainItems,
+        suspectedMissing: report.suspectedMissing,
         confirmedMissing: [],
         status: 'pending_confirmation',
       });
+
       setActiveScan(created);
-      setSelectedMissingNames(new Set(suspected.map((s) => s.name)));
+      setSelectedMissingNames(
+        new Set(report.suspectedMissing.filter((s) => s.confidence >= 70).map((s) => s.name))
+      );
+      if (report.detectedItems.length === 0) {
+        setScanNotice(
+          'Photo captured! Printed package text was limited (typical for fresh vegetables or unlabelled jars) — inspect your photo above and check off any missing items below.'
+        );
+      }
     } catch {
-      setAiError('Network issue reaching AI vision service. Use manual inspection confirmation below.');
+      setScanNotice('Could not read text from this photo. Use your captured photo and checklist below to confirm missing items.');
+      const fallbackSession = await recordScanSession({
+        mode: 'manual',
+        summary: 'Photo captured — manual pantry confirmation',
+        detectedItems: [],
+        partiallyHidden: [],
+        uncertainItems: [],
+        suspectedMissing: [],
+        confirmedMissing: [],
+        status: 'manual_fallback',
+      });
+      setActiveScan(fallbackSession);
     } finally {
       setAnalyzing(false);
       setAnalysisStep('');
-    }
-  };
-
-  const handleBarcodeLookup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = barcodeInput.trim();
-    if (!/^[0-9]{8,14}$/.test(cleaned)) {
-      pushToast('Enter a valid 8–14 digit EAN/UPC barcode.', 'warning');
-      return;
-    }
-    setBarcodeLoading(true);
-    setBarcodeResult(null);
-    try {
-      const res = await fetch(`/api/barcode/${encodeURIComponent(cleaned)}`);
-      const data = await res.json();
-      if (!res.ok) {
-        pushToast(data.error || 'Product not found for this barcode.', 'warning');
-      } else {
-        setBarcodeResult(data);
-        pushToast(`Barcode matched: ${data.name}`, 'success');
-      }
-    } catch {
-      pushToast('Barcode lookup service unreachable.', 'error');
-    } finally {
-      setBarcodeLoading(false);
     }
   };
 
@@ -379,17 +274,17 @@ export const ScannerView: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-xs font-mono uppercase tracking-[0.12em] text-[var(--hb-accent)]">
-            AI Kitchen Vision · {currentMember?.displayName}
+            Photo & Offline OCR Scanner · {currentMember?.displayName}
           </p>
           <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#0E131B] dark:text-[#F4F6FA] mt-0.5">
-            Scan Pantry Shelves & Confirm Missing Supplies
+            Capture Shelf Photos & Confirm Missing Supplies
           </h2>
         </div>
       </div>
 
-      {/* Camera-First 2-Pane Liquid Glass Studio */}
+      {/* Camera-First 2-Pane Liquid Glass Studio (100% Non-AI) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Optical Viewfinder + Controls + Barcode */}
+        {/* Left: Optical Viewfinder + Camera/Upload Controls */}
         <section className="lg:col-span-6 rounded-[28px] glass-panel p-5 space-y-4">
           <div className="relative rounded-[22px] overflow-hidden bg-[#0A0E14] aspect-[4/3] flex items-center justify-center shadow-inner">
             {/* Optical Reticle Corner Brackets */}
@@ -418,9 +313,9 @@ export const ScannerView: React.FC = () => {
                 <div className="h-14 w-14 mx-auto rounded-2xl bg-white/10 backdrop-blur-md border border-white/15 flex items-center justify-center">
                   <Camera className="h-7 w-7 opacity-90" />
                 </div>
-                <p className="font-display text-base font-semibold">Ready to inspect your kitchen</p>
+                <p className="font-display text-base font-semibold">Take a photo without AI</p>
                 <p className="text-xs text-white/70 max-w-xs mx-auto leading-relaxed">
-                  Activate your camera, upload a shelf photo, or try our sample pantry photograph to see AI detection in action.
+                  Capture a kitchen shelf photo or upload an image. Offline OCR reads printed package labels directly in your browser.
                 </p>
               </div>
             )}
@@ -450,12 +345,12 @@ export const ScannerView: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2.5">
             {!cameraActive ? (
               <Button onClick={startCamera} icon={<Camera className="h-4 w-4" />}>
-                Open Camera
+                Take Photo
               </Button>
             ) : (
               <>
                 <Button onClick={captureFromCamera} icon={<Camera className="h-4 w-4" />}>
-                  Capture & Analyze
+                  Capture & Read Photo
                 </Button>
                 <Button variant="ghost" onClick={stopCamera}>
                   Stop Camera
@@ -490,72 +385,48 @@ export const ScannerView: React.FC = () => {
             </Button>
 
             {previewDataUrl && !analyzing && (
-              <Button
-                variant="ghost"
-                onClick={() => analyzeImage(previewDataUrl, previewMime, 'upload')}
-              >
-                Re-analyze
+              <Button variant="ghost" onClick={() => analyzeImageOffline(previewDataUrl, 'upload')}>
+                Re-read Photo
               </Button>
             )}
           </div>
 
-          {/* Real Barcode Lookup */}
-          <form onSubmit={handleBarcodeLookup} className="pt-4 border-t glass-divider space-y-2.5">
-            <label htmlFor="barcode-input" className="text-xs font-semibold flex items-center gap-1.5">
-              <Barcode className="h-4 w-4 text-[var(--hb-accent)]" />
-              Barcode Recognition (EAN / UPC)
-            </label>
-            <div className="flex gap-2">
-              <input
-                id="barcode-input"
-                type="text"
-                value={barcodeInput}
-                onChange={(e) => setBarcodeInput(e.target.value)}
-                placeholder="Enter 8–14 digit barcode (e.g. 3017620422003)"
-                className="flex-1 rounded-2xl glass-input px-3.5 py-2 text-xs font-mono"
-              />
-              <Button type="submit" size="sm" variant="secondary" loading={barcodeLoading}>
-                Lookup
-              </Button>
+          {extractedOcrText && (
+            <div className="pt-2 border-t glass-divider space-y-2">
+              <button
+                type="button"
+                onClick={() => setShowOcrText((v) => !v)}
+                className="text-xs font-medium text-[var(--hb-accent)] hover:underline inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                {showOcrText ? 'Hide Extracted Photo Text' : 'Inspect Extracted Photo Text'}
+              </button>
+              {showOcrText && (
+                <pre className="rounded-2xl glass-subtle p-3 text-[11px] font-mono whitespace-pre-wrap max-h-36 overflow-y-auto text-[#556070] dark:text-[#98A3B3]">
+                  {extractedOcrText}
+                </pre>
+              )}
             </div>
-            {barcodeResult && (
-              <div className="rounded-2xl glass-subtle p-3.5 flex items-center justify-between gap-3 text-xs">
-                <div className="min-w-0">
-                  <p className="font-semibold text-[var(--hb-accent)] truncate">{barcodeResult.name}</p>
-                  <p className="text-[#556070] dark:text-[#98A3B3]">
-                    {barcodeResult.brand || 'Brand'} {barcodeResult.quantityHint ? `· ${barcodeResult.quantityHint}` : ''}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    setManualCustomName(barcodeResult.name);
-                  }}
-                >
-                  Queue Missing
-                </Button>
-              </div>
-            )}
-          </form>
+          )}
         </section>
 
-        {/* Right: Structured AI Report + Human Confirmation */}
+        {/* Right: Structured Offline OCR Report + Human Confirmation */}
         <section className="lg:col-span-6 rounded-[28px] glass-panel p-6 space-y-5">
           <div>
             <h3 className="font-display text-lg font-semibold text-[#0E131B] dark:text-[#F4F6FA]">
-              Inspection & Confirmation Report
+              Photo Inspection & Confirmation Report
             </h3>
             <p className="text-xs text-[#556070] dark:text-[#98A3B3] mt-0.5">
               Items are only added to the household shopping list after you review and confirm them.
             </p>
           </div>
 
-          {aiError && (
+          {scanNotice && (
             <div className="rounded-2xl bg-amber-500/10 border border-amber-500/25 p-4 text-xs text-[#9A5B13] dark:text-[#FCD34D] flex items-start gap-2.5">
               <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
               <div>
-                <p className="font-semibold">AI Analysis Notice — Manual Confirmation Active</p>
-                <p className="mt-1">{aiError}</p>
+                <p className="font-semibold">Photo Captured — Quick Checklist Ready</p>
+                <p className="mt-1">{scanNotice}</p>
               </div>
             </div>
           )}
@@ -567,13 +438,15 @@ export const ScannerView: React.FC = () => {
                 <p className="mt-1 text-[#556070] dark:text-[#98A3B3] leading-relaxed">{activeScan.summary}</p>
               </div>
 
-              {/* Detected Visible */}
+              {/* Detected Visible Labels */}
               <div>
                 <p className="text-xs font-semibold flex items-center gap-1.5 text-[var(--hb-accent)] mb-2.5">
-                  <Eye className="h-3.5 w-3.5" /> Clearly Visible ({activeScan.detectedItems.length})
+                  <Eye className="h-3.5 w-3.5" /> Labels Matched in Photo ({activeScan.detectedItems.length})
                 </p>
                 {activeScan.detectedItems.length === 0 ? (
-                  <p className="text-xs text-[#556070] dark:text-[#98A3B3]">No items clearly recognized in this frame.</p>
+                  <p className="text-xs text-[#556070] dark:text-[#98A3B3]">
+                    No printed product labels matched automatically. Compare your photo with the checklist below.
+                  </p>
                 ) : (
                   <div className="divide-y glass-divider rounded-2xl glass-subtle px-3.5">
                     {activeScan.detectedItems.map((d, idx) => (
@@ -583,7 +456,7 @@ export const ScannerView: React.FC = () => {
                             {d.name}
                           </span>
                           <span className="text-[11px] text-[#556070] dark:text-[#98A3B3]">
-                            {d.matchesInventory ? 'Recorded in inventory' : 'New / unrecorded'}
+                            {d.matchesInventory ? 'Recorded in inventory' : 'Matched in Nigerian catalogue'}
                           </span>
                         </div>
                         <span className="font-mono text-[#556070] dark:text-[#98A3B3] shrink-0">{d.confidence}%</span>
@@ -593,28 +466,11 @@ export const ScannerView: React.FC = () => {
                 )}
               </div>
 
-              {/* Partially Hidden */}
-              {activeScan.partiallyHidden.length > 0 && (
-                <div>
-                  <p className="text-xs font-semibold flex items-center gap-1.5 text-[#556070] dark:text-[#98A3B3] mb-2">
-                    <EyeOff className="h-3.5 w-3.5" /> Partially Hidden ({activeScan.partiallyHidden.length})
-                  </p>
-                  <div className="divide-y glass-divider rounded-2xl glass-subtle px-3.5">
-                    {activeScan.partiallyHidden.map((p, idx) => (
-                      <div key={idx} className="py-2 text-xs flex justify-between gap-2">
-                        <span>{p.name} — {p.note || 'Obscured view'}</span>
-                        <span className="font-mono shrink-0">{p.confidence}%</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
               {/* Uncertain requiring confirmation */}
               {activeScan.uncertainItems.length > 0 && (
                 <div>
                   <p className="text-xs font-semibold flex items-center gap-1.5 text-[#D97706] mb-2">
-                    <HelpCircle className="h-3.5 w-3.5" /> Needs Your Confirmation ({activeScan.uncertainItems.length})
+                    <HelpCircle className="h-3.5 w-3.5" /> Partial Matches — Confirm ({activeScan.uncertainItems.length})
                   </p>
                   <div className="space-y-2">
                     {activeScan.uncertainItems.map((u, idx) => (
@@ -644,7 +500,7 @@ export const ScannerView: React.FC = () => {
               {/* Suspected Missing */}
               <div>
                 <p className="text-xs font-semibold text-[#C6382B] dark:text-[#F87171] mb-2">
-                  Suspected Missing Products ({activeScan.suspectedMissing.length})
+                  Not Detected in Photo ({activeScan.suspectedMissing.length})
                 </p>
                 {activeScan.suspectedMissing.length === 0 ? (
                   <p className="text-xs text-[#556070] dark:text-[#98A3B3]">
@@ -681,7 +537,7 @@ export const ScannerView: React.FC = () => {
           {/* Manual Confirmation Checklist */}
           <div className="pt-4 border-t glass-divider space-y-3">
             <p className="text-xs font-semibold text-[#0E131B] dark:text-[#F4F6FA]">
-              Manual Missing-Item Confirmation
+              Missing-Item Checklist
             </p>
             {inventory.length > 0 && (
               <div className="max-h-40 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -752,7 +608,7 @@ export const ScannerView: React.FC = () => {
         </h3>
         {scans.length === 0 ? (
           <p className="text-sm text-[#556070] dark:text-[#98A3B3]">
-            No scan sessions recorded yet. Capture or upload a kitchen shelf photograph above.
+            No scan sessions recorded yet. Take or upload a kitchen shelf photograph above.
           </p>
         ) : (
           <div className="divide-y glass-divider">

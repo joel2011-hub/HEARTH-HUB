@@ -41,7 +41,7 @@ const VIEW_LABELS: Record<NavSection, string> = {
   overview: 'Overview',
   catalogue: 'Market & Supermarket',
   inventory: 'Kitchen Inventory',
-  scanner: 'AI Scanner',
+  scanner: 'Photo Scanner',
   shopping: 'Shopping List',
   budget: 'Household Budget',
   transactions: 'Transactions',

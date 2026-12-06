@@ -561,4 +561,87 @@ test('Market vs Supermarket analytics and combined Place x Category breakdown av
   assert.equal(insights.find((i) => i.productName === 'Peak milk')?.preferredPlace, 'SUPERMARKET');
 });
 
+test('non-AI offline OCR parser extracts kitchen products, supermarket/market receipts, and bank alerts', async () => {
+  const { DEFAULT_CATALOGUE_PRODUCTS } = await import('../data/productCatalogue');
+  const { analyzeKitchenOcrText, parseOfflineReceiptText, parseOfflineBankSlip } = await import('./offlineScanner');
+
+  // 1. Kitchen OCR label matching
+  const kitchenReport = analyzeKitchenOcrText(
+    'PEAK EVAPORATED MILK 160G\nGOLDEN PENNY SEMOVITA\nARIEL WASHING POWDER',
+    DEFAULT_CATALOGUE_PRODUCTS,
+    [
+      {
+        id: 'inv-k1',
+        name: 'Peak milk',
+        category: 'Dairy and Eggs',
+        quantity: 2,
+        unit: 'tins',
+        minStockLevel: 2,
+        status: 'available',
+        purchasePrice: 950,
+        estimatedValue: 1900,
+        updatedBy: 'u1',
+        updatedByName: 'Ada',
+        updatedAt: '2026-12-06',
+      },
+      {
+        id: 'inv-k2',
+        name: 'Fresh tomatoes',
+        category: 'Vegetables',
+        quantity: 0,
+        unit: 'kg',
+        minStockLevel: 2,
+        status: 'out_of_stock',
+        purchasePrice: 3000,
+        estimatedValue: 0,
+        updatedBy: 'u1',
+        updatedByName: 'Ada',
+        updatedAt: '2026-12-06',
+      },
+    ]
+  );
+
+  assert.equal(kitchenReport.canAnalyze, true);
+  assert.ok(kitchenReport.detectedItems.some((d) => d.name.toLowerCase().includes('peak') && d.matchesInventory));
+  assert.ok(kitchenReport.detectedItems.some((d) => d.name.toLowerCase().includes('ariel')));
+  assert.ok(kitchenReport.suspectedMissing.some((s) => s.name === 'Fresh tomatoes'));
+
+  // 2. Offline receipt parsing (Nigerian Supermarket)
+  const receiptParsed = parseOfflineReceiptText(
+    `Justrite Superstore Lagos · Receipt #JR-20261206
+Date: 2026-12-06
+Peak Evaporated Milk x 6 tins @ 950 = 5,700
+Golden Penny Semovita x 1 bags @ 7,800 = 7,800
+Ariel Detergent x 1 packs @ 4,600 = 4,600
+Subtotal: 18,100
+VAT (7.5%): 1,357.50
+Final Total: 19,457.50
+Paid by Debit Card`,
+    {
+      defaultDate: '2026-12-06',
+      catalogProducts: DEFAULT_CATALOGUE_PRODUCTS,
+      learnedMatches: [],
+    }
+  );
+
+  assert.equal(receiptParsed.canAnalyze, true);
+  assert.equal(receiptParsed.shoppingPlace, 'SUPERMARKET');
+  assert.equal(receiptParsed.paymentMethod, 'Debit Card');
+  assert.equal(receiptParsed.items.length, 3);
+  assert.equal(receiptParsed.vat, 1357.5);
+  assert.equal(receiptParsed.finalTotal, 19457.5);
+  assert.equal(receiptParsed.items[0].category, 'Dairy and Eggs');
+
+  // 3. Offline bank alert parsing (Credit vs Debit)
+  const creditSlip = parseOfflineBankSlip(
+    'Credit Alert! Amt: NGN 450,000.00 Desc: Monthly Household Salary Inflow Date: 2026-12-01',
+    '2026-12-06'
+  );
+  assert.equal(creditSlip.canAnalyze, true);
+  assert.equal(creditSlip.detectedTransactions[0].type, 'income');
+  assert.equal(creditSlip.detectedTransactions[0].amount, 450000);
+  assert.equal(creditSlip.detectedTransactions[0].category, 'Salary & Wages');
+});
+
+
 

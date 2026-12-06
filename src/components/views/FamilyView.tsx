@@ -33,7 +33,7 @@ import { Modal } from '../ui/Modal';
 const PERMISSION_LABELS: Array<{ key: keyof MemberPermissions; label: string; desc: string }> = [
   { key: 'viewInventory', label: 'View Kitchen Inventory', desc: 'See stock counts, expiry dates, and pantry items' },
   { key: 'editInventory', label: 'Edit Kitchen Inventory', desc: 'Add products, adjust quantities, or update stock' },
-  { key: 'useScanner', label: 'Use AI Kitchen Scanner', desc: 'Capture shelf photos and confirm missing items' },
+  { key: 'useScanner', label: 'Use Photo Kitchen Scanner', desc: 'Capture shelf photos and confirm missing items' },
   { key: 'manageShopping', label: 'Manage Shopping List', desc: 'Add, remove, and mark shopping items purchased' },
   { key: 'recordExpenses', label: 'Record Household Expenses', desc: 'Log grocery and household transactions' },
   { key: 'viewBudgets', label: 'View Budgets & Reports', desc: 'Access spending charts, budgets, and savings' },
@@ -465,7 +465,7 @@ export const FamilyView: React.FC = () => {
                   <div className="rounded-2xl glass-subtle p-3 text-xs text-[#556070] dark:text-[#98A3B3] flex items-start gap-2">
                     <ShieldAlert className="h-4 w-4 text-[#D97706] shrink-0 mt-0.5" />
                     <span>
-                      Strictly isolated to AI Kitchen Scanner, confirming missing items, shopping additions, and personal scan history. Zero financial visibility.
+                      Strictly isolated to Photo Kitchen Scanner, confirming missing items, shopping additions, and personal scan history. Zero financial visibility.
                     </span>
                   </div>
                 ) : (
@@ -738,7 +738,7 @@ export const FamilyView: React.FC = () => {
               >
                 <p className="text-sm font-semibold text-[#0E131B] dark:text-[#F4F6FA]">Household Staff</p>
                 <p className="text-xs text-[#556070] dark:text-[#98A3B3] mt-0.5">
-                  AI Scanner & missing item alerts only
+                  Photo Scanner & missing item alerts only
                 </p>
               </button>
             </div>
@@ -919,7 +919,7 @@ export const FamilyView: React.FC = () => {
 
             {editRole === 'staff' ? (
               <div className="rounded-2xl bg-amber-500/10 border border-amber-500/25 p-3 text-xs text-[#9A5B13] dark:text-[#FCD34D]">
-                Staff permissions are locked to AI Kitchen Scanner and missing-item confirmation only. Financial data stays completely hidden.
+                Staff permissions are locked to Photo Kitchen Scanner and missing-item confirmation only. Financial data stays completely hidden.
               </div>
             ) : (
               <div className="space-y-2">

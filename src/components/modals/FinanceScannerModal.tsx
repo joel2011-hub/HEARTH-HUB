@@ -26,6 +26,7 @@ import {
   type ReceiptLineItem,
   type ShoppingPlace,
 } from '../../types/homebase';
+import { runLocalOcrOnImages } from '../../utils/browserOcr';
 import {
   detectDuplicateReceipts,
   matchReceiptLineToCatalogue,
@@ -33,6 +34,7 @@ import {
   searchCatalogueProducts,
 } from '../../utils/catalogue';
 import { formatCurrency } from '../../utils/finance';
+import { parseOfflineBankSlip, parseOfflineReceiptText } from '../../utils/offlineScanner';
 import { Button } from '../ui/Button';
 import { SegmentedControl } from '../ui/GlassPrimitives';
 import { Modal } from '../ui/Modal';
@@ -56,58 +58,6 @@ interface StagedPage {
   dataUrl: string;
   sha256: string;
   name: string;
-}
-
-interface ApiFinanceScanResponse {
-  canAnalyze?: boolean;
-  cannotAnalyzeReason?: string;
-  summary?: string;
-  detectedTransactions?: Array<{
-    title?: string;
-    amount?: number;
-    type?: string;
-    category?: string;
-    date?: string;
-    paymentMethod?: string;
-    description?: string;
-    confidence?: number;
-  }>;
-  error?: string;
-}
-
-interface ApiReceiptScanResponse {
-  canAnalyze?: boolean;
-  cannotAnalyzeReason?: string;
-  summary?: string;
-  rawExtractedText?: string;
-  documentKind?: string;
-  transactionType?: string;
-  shoppingPlace?: string;
-  merchant?: string;
-  receiptDate?: string;
-  receiptTime?: string;
-  receiptNumber?: string;
-  transactionReference?: string;
-  paymentMethod?: string;
-  subtotal?: number;
-  discounts?: number;
-  tax?: number;
-  vat?: number;
-  deliveryCharges?: number;
-  serviceCharges?: number;
-  finalTotal?: number;
-  items?: Array<{
-    originalDescription?: string;
-    productName?: string;
-    brand?: string;
-    quantity?: number;
-    unit?: string;
-    unitPrice?: number;
-    totalPrice?: number;
-    category?: string;
-    confidenceScore?: number;
-  }>;
-  error?: string;
 }
 
 interface FinanceScannerModalProps {
@@ -415,99 +365,68 @@ export const FinanceScannerModal: React.FC<FinanceScannerModalProps> = ({
     setAnalyzingReceipt(true);
     setReceiptError('');
     setReceiptSummary('');
-    setScanStage('Reading receipt text & amounts with AI...');
+    setScanStage(
+      pages.length > 0
+        ? `Reading ${pages.length} receipt photo(s) locally without AI...`
+        : 'Parsing receipt text...'
+    );
 
     try {
-      const resp = await fetch('/api/scan-receipt', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          images: pages.map((p) => ({
-            imageBase64: p.dataUrl.includes(',') ? p.dataUrl.split(',')[1] : p.dataUrl,
-            mimeType: p.mimeType,
-          })),
-          rawText: receiptTextInput.trim() || undefined,
-          currency,
-          today: todayIso,
-          validCategories: validCategoryNames,
-          learnedHints: learnedMatches.slice(0, 40).map((m) => ({
-            rawText: m.rawText,
-            productName: m.productName,
-            category: m.category,
-          })),
-        }),
-      });
-
-      const data = (await resp.json()) as ApiReceiptScanResponse;
-      if (!resp.ok || data.error) {
-        setReceiptError(data.error || 'AI scanner unavailable. Enter or edit items manually below.');
-        if (!reviewReady) startManualBlankReceipt();
-        return;
+      let ocrText = '';
+      if (pages.length > 0) {
+        ocrText = await runLocalOcrOnImages(
+          pages.map((p) => p.dataUrl),
+          ({ page, totalPages, progress }) => {
+            setScanStage(`Reading page ${page} of ${totalPages} offline (${progress}%)...`);
+          }
+        );
       }
 
-      if (data.canAnalyze === false) {
+      const combinedText = [ocrText, receiptTextInput.trim()].filter(Boolean).join('\n');
+      setScanStage('Matching items against Nigerian catalogue & learned abbreviations...');
+
+      const data = parseOfflineReceiptText(combinedText, {
+        defaultDate: todayIso,
+        catalogProducts,
+        learnedMatches,
+      });
+
+      if (!data.canAnalyze) {
         setReceiptError(
           data.cannotAnalyzeReason ||
-            'Receipt image or text was unclear. Please add a clearer photo or complete items manually below.'
+            'Photo text was faint or handwritten. Photos stay attached—complete the item rows manually below.'
         );
         if (!reviewReady) startManualBlankReceipt();
         return;
       }
 
-      setScanStage('Matching items against Nigerian catalogue & learned abbreviations...');
-
-      const rawPlace = String(data.shoppingPlace || '').toUpperCase();
-      const parsedPlace: ShoppingPlace | '' =
-        rawPlace === 'MARKET' ? 'MARKET' : rawPlace === 'SUPERMARKET' ? 'SUPERMARKET' : '';
-
-      const validKinds: ReceiptDocumentKind[] = [
-        'market_receipt',
-        'supermarket_receipt',
-        'general_expense',
-        'income_receipt',
-        'invoice',
-        'bank_transfer',
-        'other',
-      ];
-      const parsedKind: ReceiptDocumentKind = validKinds.includes(data.documentKind as ReceiptDocumentKind)
-        ? (data.documentKind as ReceiptDocumentKind)
-        : parsedPlace === 'MARKET'
-          ? 'market_receipt'
-          : parsedPlace === 'SUPERMARKET'
-            ? 'supermarket_receipt'
-            : 'general_expense';
-
-      const parsedType: 'income' | 'expense' =
-        String(data.transactionType || '').toLowerCase() === 'income' ? 'income' : 'expense';
-
-      setDocKind(parsedKind);
-      setTxType(parsedType);
-      setShoppingPlace(parsedPlace);
-      setMerchant(String(data.merchant || 'Household Purchase'));
-      setReceiptDate(
-        typeof data.receiptDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.receiptDate)
-          ? data.receiptDate
-          : todayIso
+      setDocKind(data.documentKind);
+      setTxType(data.transactionType);
+      setShoppingPlace(data.shoppingPlace);
+      setMerchant(data.merchant);
+      setReceiptDate(data.receiptDate || todayIso);
+      setReceiptTime(data.receiptTime);
+      setReceiptNumber(data.receiptNumber);
+      setTxReference(data.transactionReference);
+      setPaymentMethod(data.paymentMethod);
+      setDiscounts(String(Math.max(0, data.discounts)));
+      setTax(String(Math.max(0, data.tax)));
+      setVat(String(Math.max(0, data.vat)));
+      setDeliveryCharges(String(Math.max(0, data.deliveryCharges)));
+      setServiceCharges(String(Math.max(0, data.serviceCharges)));
+      setRawExtractedText(data.rawExtractedText || receiptTextInput || '');
+      setRestockToInventory(
+        data.transactionType === 'expense' &&
+          (data.shoppingPlace === 'MARKET' || data.shoppingPlace === 'SUPERMARKET' || data.items.length > 0)
       );
-      setReceiptTime(String(data.receiptTime || ''));
-      setReceiptNumber(String(data.receiptNumber || ''));
-      setTxReference(String(data.transactionReference || ''));
-      setPaymentMethod(String(data.paymentMethod || 'Bank Transfer'));
-      setDiscounts(String(Math.max(0, Number(data.discounts) || 0)));
-      setTax(String(Math.max(0, Number(data.tax) || 0)));
-      setVat(String(Math.max(0, Number(data.vat) || 0)));
-      setDeliveryCharges(String(Math.max(0, Number(data.deliveryCharges) || 0)));
-      setServiceCharges(String(Math.max(0, Number(data.serviceCharges) || 0)));
-      setRawExtractedText(String(data.rawExtractedText || receiptTextInput || ''));
-      setRestockToInventory(parsedType === 'expense' && (parsedPlace === 'MARKET' || parsedPlace === 'SUPERMARKET' || (data.items?.length || 0) > 0));
 
-      const matchedItems: ReceiptLineItem[] = (data.items || []).map((raw, idx) => {
+      const matchedItems: ReceiptLineItem[] = data.items.map((raw, idx) => {
         const desc = String(raw.originalDescription || raw.productName || `Item ${idx + 1}`).trim();
         const match = matchReceiptLineToCatalogue(
           desc,
           catalogProducts,
           learnedMatches,
-          parsedPlace || undefined,
+          data.shoppingPlace || undefined,
           raw.category
         );
         const qty = Math.max(0.1, Number(raw.quantity) || 1);
@@ -536,10 +455,10 @@ export const FinanceScannerModal: React.FC<FinanceScannerModalProps> = ({
           unitPrice,
           totalPrice: total > 0 ? total : Number((qty * unitPrice).toFixed(2)),
           category: chosenCategory,
-          shoppingPlace: parsedPlace || match.suggestedPlace,
+          shoppingPlace: data.shoppingPlace || match.suggestedPlace,
           confidence: match.confidence,
-          confidenceScore: typeof raw.confidenceScore === 'number' ? raw.confidenceScore : match.confidenceScore,
-          syncToInventory: parsedType === 'expense',
+          confidenceScore: raw.confidenceScore ?? match.confidenceScore,
+          syncToInventory: data.transactionType === 'expense',
         };
       });
 
@@ -547,12 +466,10 @@ export const FinanceScannerModal: React.FC<FinanceScannerModalProps> = ({
       const computedFinal = Math.max(0, Number(data.finalTotal) || itemsSum);
       setFinalTotal(String(computedFinal));
       setLineItems(matchedItems.length > 0 ? matchedItems : [makeBlankLine()]);
-      setReceiptSummary(
-        data.summary || `Extracted ${matchedItems.length} item(s) from ${data.merchant || 'receipt'}.`
-      );
+      setReceiptSummary(data.summary);
       setReviewReady(true);
     } catch {
-      setReceiptError('Network issue reaching receipt scanner. Enter or edit receipt details manually below.');
+      setReceiptError('Could not complete photo text extraction. Photos are still attached—complete items manually below.');
       if (!reviewReady) startManualBlankReceipt();
     } finally {
       setAnalyzingReceipt(false);
@@ -669,60 +586,46 @@ export const FinanceScannerModal: React.FC<FinanceScannerModalProps> = ({
     setSlipError('');
     setSlipSummary('');
     try {
-      const base64 = opts.dataUrl
-        ? opts.dataUrl.includes(',')
-          ? opts.dataUrl.split(',')[1]
-          : opts.dataUrl
-        : undefined;
+      let textToParse = (opts.text || '').trim();
+      if (opts.dataUrl) {
+        const ocr = await runLocalOcrOnImages([opts.dataUrl]);
+        textToParse = [ocr, textToParse].filter(Boolean).join('\n');
+      }
 
-      const resp = await fetch('/api/scan-finance', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageBase64: base64,
-          mimeType: opts.mimeType,
-          rawText: opts.text,
-          currency,
-          today: todayIso,
-        }),
-      });
-      const data = (await resp.json()) as ApiFinanceScanResponse;
+      const data = parseOfflineBankSlip(textToParse, todayIso);
 
-      if (!resp.ok || data.error || data.canAnalyze === false) {
+      if (!data.canAnalyze) {
         setSlipError(
-          data.error ||
-            data.cannotAnalyzeReason ||
+          data.cannotAnalyzeReason ||
             'Could not detect clear transactions. Add or edit entries manually below.'
         );
         if (drafts.length === 0) setDrafts([makeBlankDraft('expense')]);
         return;
       }
 
-      const detected: DetectedFinanceDraft[] = (data.detectedTransactions || []).map((item, idx) => {
-        const rowType: 'income' | 'expense' =
-          String(item.type || '').toLowerCase() === 'income' ? 'income' : 'expense';
+      const detected: DetectedFinanceDraft[] = data.detectedTransactions.map((item, idx) => {
+        const rowType = item.type;
         const validCats = rowType === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
         const matchedCat =
-          validCats.find((c) => c.toLowerCase() === String(item.category || '').toLowerCase()) || validCats[0];
+          validCats.find((c) => c.toLowerCase() === item.category.toLowerCase()) || validCats[0];
         return {
           id: `slip-row-${Date.now()}-${idx}`,
           selected: true,
-          title: String(item.title || '').slice(0, 120) || 'Scanned Entry',
-          amount: Number(item.amount) > 0 ? String(Number(item.amount)) : '',
+          title: item.title.slice(0, 120) || 'Scanned Entry',
+          amount: item.amount > 0 ? String(item.amount) : '',
           type: rowType,
           category: matchedCat,
-          date:
-            typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? item.date : todayIso,
-          paymentMethod: String(item.paymentMethod || 'Bank Transfer'),
-          description: String(item.description || ''),
-          confidence: typeof item.confidence === 'number' ? item.confidence : undefined,
+          date: item.date || todayIso,
+          paymentMethod: item.paymentMethod || 'Bank Transfer',
+          description: item.description || '',
+          confidence: item.confidence,
         };
       });
 
-      setSlipSummary(data.summary || `Extracted ${detected.length} transaction(s).`);
+      setSlipSummary(data.summary);
       setDrafts(detected.length > 0 ? detected : [makeBlankDraft('expense')]);
     } catch {
-      setSlipError('Could not reach slip scanner service. Enter rows manually below.');
+      setSlipError('Could not read slip photo text. Enter rows manually below.');
       if (drafts.length === 0) setDrafts([makeBlankDraft('expense')]);
     } finally {
       setAnalyzingSlip(false);
@@ -769,8 +672,8 @@ export const FinanceScannerModal: React.FC<FinanceScannerModalProps> = ({
     <Modal
       open={open}
       onClose={onClose}
-      title="AI Receipt & Financial Scanner"
-      subtitle="Scan multi-page Market or Supermarket receipts to update Inventory & Analytics, or extract Bank Alerts."
+      title="Photo Receipt & Financial Scanner"
+      subtitle="Capture up to 5 Market or Supermarket receipt photos using offline OCR (no AI), or extract Bank Alerts."
       maxWidthClass="max-w-5xl"
     >
       <div className="space-y-5">

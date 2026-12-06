@@ -1630,7 +1630,7 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           priority: 'urgent',
           source: 'scanner',
           inventoryItemId: invMatch?.id,
-          notes: `Confirmed missing via AI Kitchen Scanner by ${currentMember.displayName}`,
+          notes: `Confirmed missing via Photo Kitchen Scanner by ${currentMember.displayName}`,
         });
       }
 

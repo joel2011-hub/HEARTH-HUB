@@ -33,51 +33,10 @@ async function startServer() {
 
   // Health check
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, aiConfigured: Boolean(getGeminiClient()) });
+    res.json({ ok: true, offlineOcr: true, aiConfigured: Boolean(getGeminiClient()) });
   });
 
-  // Real Barcode Lookup via OpenFoodFacts (strictly numeric EAN/UPC validation)
-  app.get('/api/barcode/:code', async (req, res) => {
-    const rawCode = String(req.params.code || '').trim();
-    if (!/^[0-9]{8,14}$/.test(rawCode)) {
-      return res.status(400).json({ error: 'Invalid barcode format. Enter 8 to 14 digits.' });
-    }
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 5000);
-      const upstream = await fetch(
-        `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(rawCode)}.json`,
-        { signal: controller.signal }
-      );
-      clearTimeout(timeout);
-      if (!upstream.ok) {
-        return res.status(502).json({ error: 'Barcode registry unavailable.' });
-      }
-      const data = (await upstream.json()) as {
-        status?: number;
-        product?: {
-          product_name?: string;
-          brands?: string;
-          categories?: string;
-          quantity?: string;
-        };
-      };
-      if (data.status !== 1 || !data.product?.product_name) {
-        return res.status(404).json({ error: 'No matching product found for this barcode.' });
-      }
-      return res.json({
-        barcode: rawCode,
-        name: data.product.product_name,
-        brand: data.product.brands || '',
-        quantityHint: data.product.quantity || '',
-        categories: data.product.categories || '',
-      });
-    } catch {
-      return res.status(502).json({ error: 'Could not reach barcode lookup service.' });
-    }
-  });
-
-  // AI Kitchen Scanner (Server-Side Gemini Vision)
+  // Legacy AI Kitchen Scanner (unused when offline OCR photo scanner is active)
   app.post('/api/scan-kitchen', async (req, res) => {
     try {
       const { imageBase64, mimeType, inventoryItems, barcodeHint } = req.body ?? {};

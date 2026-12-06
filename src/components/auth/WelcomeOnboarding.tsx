@@ -121,7 +121,7 @@ export const WelcomeOnboarding: React.FC = () => {
                 One fluid glass workspace for your kitchen and family budget.
               </h1>
               <p className="text-base text-[#4B5565] dark:text-[#A5B0C0] leading-relaxed max-w-xl">
-                Track every staple in your pantry, scan shelves with AI vision before dinner, isolate household staff workflows cleanly, and run family finances in Nigerian Naira (₦).
+                Track every staple in your pantry, capture shelf photos with offline OCR before dinner, isolate household staff workflows cleanly, and run family finances in Nigerian Naira (₦).
               </p>
             </div>
 
@@ -136,7 +136,7 @@ export const WelcomeOnboarding: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 pt-6 border-t glass-divider">
               <div>
-                <p className="font-display text-sm font-semibold">AI Kitchen Scanner</p>
+                <p className="font-display text-sm font-semibold">Photo Kitchen Scanner</p>
                 <p className="mt-1 text-xs text-[#556070] dark:text-[#98A3B3] leading-relaxed">
                   Spots empty shelves and confirms missing supplies with your team.
                 </p>
@@ -250,7 +250,7 @@ export const WelcomeOnboarding: React.FC = () => {
     { num: 2, title: 'Family & Staff' },
     { num: 3, title: 'Grocery Budget' },
     { num: 4, title: 'Kitchen Inventory' },
-    { num: 5, title: 'AI Scanner Guide' },
+    { num: 5, title: 'Photo Scanner Guide' },
   ];
 
   return (
@@ -455,7 +455,7 @@ export const WelcomeOnboarding: React.FC = () => {
               <h2 className="font-display text-lg font-semibold">Invite family members & staff (Optional)</h2>
             </div>
             <p className="text-sm text-[#556070] dark:text-[#98A3B3]">
-              Family members help manage the kitchen and budgets. Household Staff can only open the AI Scanner and add confirmed missing items to the shopping list.
+              Family members help manage the kitchen and budgets. Household Staff can only open the Photo Scanner and add confirmed missing items to the shopping list.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <input
@@ -580,7 +580,7 @@ export const WelcomeOnboarding: React.FC = () => {
           <div className="space-y-4">
             <div className="flex items-center gap-2">
               <Camera className="h-5 w-5 text-[var(--hb-accent)]" />
-              <h2 className="font-display text-lg font-semibold">How the AI Kitchen Scanner works</h2>
+              <h2 className="font-display text-lg font-semibold">How the Photo Kitchen Scanner works</h2>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
               <img
@@ -592,11 +592,11 @@ export const WelcomeOnboarding: React.FC = () => {
               <ul className="space-y-2.5 text-xs text-[#4B5565] dark:text-[#A5B0C0]">
                 <li className="flex items-start gap-2">
                   <Check className="h-4 w-4 text-[var(--hb-accent)] shrink-0 mt-0.5" />
-                  <span>Photograph a pantry shelf or upload an image anytime.</span>
+                  <span>Photograph a pantry shelf or upload an image anytime—no AI needed.</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="h-4 w-4 text-[var(--hb-accent)] shrink-0 mt-0.5" />
-                  <span>AI compares visible products against your recorded kitchen stock.</span>
+                  <span>Offline OCR matches visible labels against your recorded kitchen stock.</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <ShieldCheck className="h-4 w-4 text-[var(--hb-accent)] shrink-0 mt-0.5" />
