@@ -43,7 +43,7 @@
         "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "role": { "type": "string", "enum": ["admin", "member", "staff"] },
         "permissions": { "type": "object" },
-        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "status": { "type": "string", "enum": ["active", "invited", "suspended"] },
         "invitedBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

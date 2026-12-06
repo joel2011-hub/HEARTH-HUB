@@ -25,4 +25,7 @@ test('firestore.rules enforces email verification, path ID validation, and reque
   assert.match(rules, /incoming\(\)\.createdAt == request\.time/);
   assert.match(rules, /function userEmailLower\(\)/);
   assert.match(rules, /inviteDoc\(data\.invitedBy\)\.email\.lower\(\) == userEmailLower\(\)/);
+  assert.match(rules, /data\.status in \['active', 'invited', 'suspended'\]/);
+  assert.match(rules, /existing\(\)\.invitedBy == request\.auth\.uid/);
+  assert.match(rules, /existing\(\)\.status == 'invited' && existing\(\)\.email\.lower\(\) == userEmailLower\(\)/);
 });

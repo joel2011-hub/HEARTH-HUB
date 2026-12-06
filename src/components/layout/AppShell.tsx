@@ -159,7 +159,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </nav>
 
           <div className="p-4 border-t glass-divider space-y-3">
-            {!isCloudMode && members.length > 1 && (
+            {!isCloudMode && members.filter((m) => m.status === 'active').length > 1 && (
               <div>
                 <label
                   htmlFor="preview-role-select"
@@ -173,11 +173,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   onChange={(e) => switchPreviewMember(e.target.value)}
                   className="w-full rounded-xl glass-input px-2.5 py-2 text-xs text-[#0E131B] dark:text-[#F4F6FA]"
                 >
-                  {members.map((m) => (
-                    <option key={m.uid} value={m.uid}>
-                      {m.displayName} ({m.role})
-                    </option>
-                  ))}
+                  {members
+                    .filter((m) => m.status === 'active')
+                    .map((m) => (
+                      <option key={m.uid} value={m.uid}>
+                        {m.displayName} ({m.role})
+                      </option>
+                    ))}
                 </select>
               </div>
             )}
@@ -442,18 +444,20 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 ))}
               </div>
               <div className="p-4 border-t glass-divider space-y-3">
-                {!isCloudMode && members.length > 1 && (
+                {!isCloudMode && members.filter((m) => m.status === 'active').length > 1 && (
                   <select
                     aria-label="Preview role switcher"
                     value={currentMember?.uid || ''}
                     onChange={(e) => switchPreviewMember(e.target.value)}
                     className="w-full rounded-xl glass-input px-3 py-2 text-xs"
                   >
-                    {members.map((m) => (
-                      <option key={m.uid} value={m.uid}>
-                        {m.displayName} ({m.role})
-                      </option>
-                    ))}
+                    {members
+                      .filter((m) => m.status === 'active')
+                      .map((m) => (
+                        <option key={m.uid} value={m.uid}>
+                          {m.displayName} ({m.role})
+                        </option>
+                      ))}
                   </select>
                 )}
                 <Button variant="outline" className="w-full" onClick={signOutUser} icon={<LogOut className="h-4 w-4" />}>

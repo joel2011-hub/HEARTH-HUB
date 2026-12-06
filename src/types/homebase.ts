@@ -78,7 +78,7 @@ export interface HouseholdMember {
   displayName: string;
   role: UserRole;
   permissions: MemberPermissions;
-  status: 'active' | 'suspended';
+  status: 'active' | 'invited' | 'suspended';
   invitedBy?: string;
   createdAt?: string;
 }

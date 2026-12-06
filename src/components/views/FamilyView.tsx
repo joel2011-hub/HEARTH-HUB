@@ -9,7 +9,9 @@ import {
   RefreshCw,
   Shield,
   ShieldAlert,
+  Trash2,
   UserCheck,
+  UserMinus,
   UserPlus,
   Users,
 } from 'lucide-react';
@@ -22,6 +24,7 @@ import {
   type MemberPermissions,
   type UserRole,
 } from '../../types/homebase';
+import { canRemoveHouseholdMember } from '../../utils/family';
 import { formatDisplayDate } from '../../utils/finance';
 import { Button } from '../ui/Button';
 import { AnimatedNumber, SegmentedControl } from '../ui/GlassPrimitives';
@@ -54,6 +57,8 @@ export const FamilyView: React.FC = () => {
     joinHouseholdByCode,
     refreshPendingInvites,
     updateMemberAccess,
+    removeMember,
+    revokeInvite,
     pushToast,
   } = useHomeBase();
 
@@ -74,8 +79,12 @@ export const FamilyView: React.FC = () => {
   const [editingMember, setEditingMember] = useState<HouseholdMember | null>(null);
   const [editRole, setEditRole] = useState<UserRole>('member');
   const [editPerms, setEditPerms] = useState<MemberPermissions>(DEFAULT_PERMISSIONS_BY_ROLE.member);
-  const [editStatus, setEditStatus] = useState<'active' | 'suspended'>('active');
+  const [editStatus, setEditStatus] = useState<'active' | 'invited' | 'suspended'>('active');
   const [savingAccess, setSavingAccess] = useState(false);
+
+  const [memberToRemove, setMemberToRemove] = useState<HouseholdMember | null>(null);
+  const [removingMember, setRemovingMember] = useState(false);
+  const [revokingInviteId, setRevokingInviteId] = useState<string | null>(null);
 
   const [logFilter, setLogFilter] = useState<LogCategoryFilter>('all');
 
@@ -175,6 +184,33 @@ export const FamilyView: React.FC = () => {
     }
   };
 
+  const handleConfirmRemoveMember = async () => {
+    if (!memberToRemove) return;
+    setRemovingMember(true);
+    try {
+      await removeMember(memberToRemove.uid);
+      if (editingMember?.uid === memberToRemove.uid) {
+        setEditingMember(null);
+      }
+      setMemberToRemove(null);
+    } catch (err) {
+      pushToast(extractReadableError(err, 'Could not remove household member.'), 'error');
+    } finally {
+      setRemovingMember(false);
+    }
+  };
+
+  const handleRevokeInvite = async (inviteId: string) => {
+    setRevokingInviteId(inviteId);
+    try {
+      await revokeInvite(inviteId);
+    } catch (err) {
+      pushToast(extractReadableError(err, 'Could not revoke invitation.'), 'error');
+    } finally {
+      setRevokingInviteId(null);
+    }
+  };
+
   const filteredLogs = useMemo(() => {
     return activityLogs
       .filter((log) => (logFilter === 'all' ? true : log.category === logFilter))
@@ -183,7 +219,10 @@ export const FamilyView: React.FC = () => {
 
   const activeCount = members.filter((m) => m.status === 'active').length;
   const staffCount = members.filter((m) => m.role === 'staff').length;
-  const pendingInviteCount = invites.filter((i) => i.status === 'pending').length;
+  const pendingInviteCount = Math.max(
+    invites.filter((i) => i.status === 'pending').length,
+    members.filter((m) => m.status === 'invited').length
+  );
 
   return (
     <div className="space-y-6">
@@ -292,7 +331,7 @@ export const FamilyView: React.FC = () => {
             return (
               <article
                 key={member.uid}
-                className="rounded-[26px] glass-panel p-5 flex flex-col justify-between gap-4 transition-transform duration-200 hover:-translate-y-0.5"
+                className="rounded-[26px] glass-panel p-5 flex flex-col gap-4 transition-transform duration-200 hover:-translate-y-0.5"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3 min-w-0">
@@ -338,21 +377,66 @@ export const FamilyView: React.FC = () => {
                           className={`text-xs font-medium ${
                             member.status === 'active'
                               ? 'text-[var(--hb-accent)]'
-                              : 'text-[#C6382B] dark:text-[#FCA5A5]'
+                              : member.status === 'invited'
+                                ? 'text-[#9A5B13] dark:text-[#FCD34D]'
+                                : 'text-[#C6382B] dark:text-[#FCA5A5]'
                           }`}
                         >
-                          {member.status === 'active' ? 'Active' : 'Suspended'}
+                          {member.status === 'active'
+                            ? 'Active'
+                            : member.status === 'invited'
+                              ? 'Invited · Awaiting Sign-In'
+                              : 'Suspended'}
                         </span>
                       </div>
                     </div>
                   </div>
 
                   {isAdmin && (
-                    <Button variant="outline" size="sm" onClick={() => openEditMember(member)}>
-                      Manage
-                    </Button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button variant="outline" size="sm" onClick={() => openEditMember(member)}>
+                        Manage
+                      </Button>
+                      {canRemoveHouseholdMember(member, currentMember?.uid, isAdmin) && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-label={`Remove ${member.displayName}`}
+                          onClick={() => setMemberToRemove(member)}
+                          className="text-[#C6382B] dark:text-[#FCA5A5] hover:bg-red-500/12"
+                          icon={<Trash2 className="h-3.5 w-3.5" />}
+                        >
+                          Remove
+                        </Button>
+                      )}
+                    </div>
                   )}
                 </div>
+
+                {member.status === 'invited' && (member.invitedBy || member.id) && (
+                  <div className="rounded-2xl glass-subtle px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="text-[#556070] dark:text-[#98A3B3]">
+                      Saved permanently · Waiting for {member.displayName} to sign in with {member.email}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopy(buildJoinLink(member.invitedBy || member.id), `mem-${member.id}`, 'Join Family link')
+                      }
+                      className="font-semibold text-[var(--hb-accent)] hover:underline inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      {copiedId === `mem-${member.id}` ? (
+                        <>
+                          <Check className="h-3 w-3" /> Copied Link
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" /> Copy Join Link
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
 
                 {member.role === 'staff' ? (
                   <div className="rounded-2xl glass-subtle p-3 text-xs text-[#556070] dark:text-[#98A3B3] flex items-start gap-2">
@@ -405,14 +489,29 @@ export const FamilyView: React.FC = () => {
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {inv.status === 'pending' && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => handleCopy(buildJoinLink(inv.id), inv.id, 'Join Family link')}
-                      icon={copiedId === inv.id ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                    >
-                      {copiedId === inv.id ? 'Copied Link' : 'Copy Join Link'}
-                    </Button>
+                    <>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleCopy(buildJoinLink(inv.id), inv.id, 'Join Family link')}
+                        icon={copiedId === inv.id ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                      >
+                        {copiedId === inv.id ? 'Copied Link' : 'Copy Join Link'}
+                      </Button>
+                      {isAdmin && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          loading={revokingInviteId === inv.id}
+                          aria-label={`Revoke invitation for ${inv.displayName || inv.email}`}
+                          onClick={() => handleRevokeInvite(inv.id)}
+                          className="text-[#C6382B] dark:text-[#FCA5A5] hover:bg-red-500/12"
+                          icon={<Trash2 className="h-3.5 w-3.5" />}
+                        >
+                          Revoke
+                        </Button>
+                      )}
+                    </>
                   )}
                   <span
                     className={`text-xs font-medium capitalize ${
@@ -770,11 +869,15 @@ export const FamilyView: React.FC = () => {
                 <select
                   id="edit-member-status"
                   value={editStatus}
-                  onChange={(e) => setEditStatus(e.target.value as 'active' | 'suspended')}
+                  onChange={(e) => setEditStatus(e.target.value as 'active' | 'invited' | 'suspended')}
                   disabled={editingMember.uid === currentMember?.uid}
                   className="w-full rounded-2xl glass-input px-3 py-2 text-sm"
                 >
-                  <option value="active">Active</option>
+                  {editingMember.status === 'invited' ? (
+                    <option value="invited">Invited (Awaiting Sign-In)</option>
+                  ) : (
+                    <option value="active">Active</option>
+                  )}
                   <option value="suspended">Suspended</option>
                 </select>
               </div>
@@ -810,15 +913,65 @@ export const FamilyView: React.FC = () => {
               </div>
             )}
 
-            <div className="flex justify-end gap-2 pt-2">
-              <Button variant="ghost" onClick={() => setEditingMember(null)}>
-                Cancel
-              </Button>
-              <Button type="submit" loading={savingAccess}>
-                Save Access Changes
-              </Button>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t glass-divider">
+              <div>
+                {canRemoveHouseholdMember(editingMember, currentMember?.uid, isAdmin) && (
+                  <Button
+                    type="button"
+                    variant="danger"
+                    size="sm"
+                    onClick={() => setMemberToRemove(editingMember)}
+                    icon={<UserMinus className="h-3.5 w-3.5" />}
+                  >
+                    Remove Member
+                  </Button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <Button variant="ghost" onClick={() => setEditingMember(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" loading={savingAccess}>
+                  Save Access Changes
+                </Button>
+              </div>
             </div>
           </form>
+        )}
+      </Modal>
+
+      {/* Confirm Member Removal Modal */}
+      <Modal
+        open={Boolean(memberToRemove)}
+        onClose={() => !removingMember && setMemberToRemove(null)}
+        title={`Remove ${memberToRemove?.displayName || 'Member'}?`}
+        subtitle={memberToRemove?.email}
+      >
+        {memberToRemove && (
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-[#FCEAE8] dark:bg-[#381815] border border-[#C6382B]/25 p-4 text-xs text-[#9E2A1F] dark:text-[#FCA5A5] leading-relaxed">
+              Removing <strong>{memberToRemove.displayName}</strong> will permanently delete them from{' '}
+              <strong>{household?.name}</strong> and revoke any pending invitation for{' '}
+              <strong>{memberToRemove.email}</strong>. You can re-invite them later anytime.
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="ghost"
+                disabled={removingMember}
+                onClick={() => setMemberToRemove(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                loading={removingMember}
+                onClick={handleConfirmRemoveMember}
+                icon={<UserMinus className="h-4 w-4" />}
+              >
+                Confirm Remove Member
+              </Button>
+            </div>
+          </div>
         )}
       </Modal>
     </div>

@@ -182,6 +182,15 @@ export async function acceptHouseholdInvite(
       (user.displayName || invite.displayName || user.email?.split('@')[0] || 'Member')
         .trim()
         .slice(0, 100) || 'Member';
+    const placeholderRef = doc(db, 'households', invite.householdId, 'members', invite.id);
+    let placeholderExists = false;
+    try {
+      const placeholderSnap = await getDoc(placeholderRef);
+      placeholderExists = placeholderSnap.exists() && placeholderSnap.data()?.status === 'invited';
+    } catch {
+      placeholderExists = false;
+    }
+
     const batch = writeBatch(db);
     batch.set(doc(db, 'households', invite.householdId, 'members', user.uid), {
       uid: user.uid,
@@ -198,6 +207,9 @@ export async function acceptHouseholdInvite(
       status: 'accepted',
       updatedAt: serverTimestamp(),
     });
+    if (placeholderExists && invite.id !== user.uid) {
+      batch.delete(placeholderRef);
+    }
     await batch.commit();
 
     await upsertUserProfileDoc(user, invite.householdId);
@@ -651,10 +663,55 @@ export async function createInviteCloud(invite: HouseholdInvite): Promise<void> 
   }
 }
 
+export async function createInvitedMemberCloud(
+  householdId: string,
+  invite: HouseholdInvite
+): Promise<void> {
+  const path = `households/${householdId}/members/${invite.id}`;
+  const safeName =
+    (invite.displayName || invite.email.split('@')[0] || 'Invited Member').trim().slice(0, 100) ||
+    'Invited Member';
+  try {
+    await setDoc(doc(db, 'households', householdId, 'members', invite.id), {
+      uid: invite.id,
+      email: invite.email.trim().toLowerCase().slice(0, 200),
+      displayName: safeName,
+      role: invite.role,
+      permissions: invite.permissions,
+      status: 'invited',
+      invitedBy: invite.id,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateInviteCloud(
+  inviteId: string,
+  updates: Partial<Pick<HouseholdInvite, 'role' | 'permissions' | 'displayName' | 'status'>>
+): Promise<void> {
+  const path = `invites/${inviteId}`;
+  try {
+    await updateDoc(doc(db, 'invites', inviteId), {
+      ...updates,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
 export async function updateMemberRoleCloud(
   householdId: string,
   memberId: string,
-  updates: { role: UserRole; permissions: MemberPermissions; status: 'active' | 'suspended'; displayName?: string }
+  updates: {
+    role: UserRole;
+    permissions: MemberPermissions;
+    status: 'active' | 'invited' | 'suspended';
+    displayName?: string;
+  }
 ): Promise<void> {
   const path = `households/${householdId}/members/${memberId}`;
   try {
@@ -664,6 +721,41 @@ export async function updateMemberRoleCloud(
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function removeMemberCloud(
+  householdId: string,
+  memberId: string,
+  linkedInviteIds: string[] = []
+): Promise<void> {
+  const path = `households/${householdId}/members/${memberId}`;
+  try {
+    await deleteDoc(doc(db, 'households', householdId, 'members', memberId));
+    for (const invId of linkedInviteIds) {
+      if (!invId) continue;
+      try {
+        await deleteDoc(doc(db, 'invites', invId));
+      } catch {
+        // Ignore if invite does not exist or was already cleaned up
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function revokeInviteCloud(householdId: string, inviteId: string): Promise<void> {
+  const path = `invites/${inviteId}`;
+  try {
+    await deleteDoc(doc(db, 'invites', inviteId));
+    try {
+      await deleteDoc(doc(db, 'households', householdId, 'members', inviteId));
+    } catch {
+      // Ignore if placeholder member doc does not exist
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 

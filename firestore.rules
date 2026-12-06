@@ -135,7 +135,7 @@ service cloud.firestore {
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
         data.role in ['admin', 'member', 'staff'] &&
         isValidPermissionsMap(data.permissions) &&
-        data.status in ['active', 'suspended'] &&
+        data.status in ['active', 'invited', 'suspended'] &&
         (!('invitedBy' in data) || (data.invitedBy is string && data.invitedBy.size() <= 128)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -346,9 +346,9 @@ service cloud.firestore {
     // Invitations
     match /invites/{inviteId} {
       allow get: if isVerifiedUser() && isValidId(inviteId) &&
-        (existing().email.lower() == userEmailLower() || isHouseholdAdmin(existing().householdId));
+        (existing().email.lower() == userEmailLower() || existing().invitedBy == request.auth.uid || isHouseholdAdmin(existing().householdId));
       allow list: if isVerifiedUser() &&
-        (existing().email == userEmailLower() || existing().email == request.auth.token.email || isHouseholdAdmin(existing().householdId));
+        (existing().email == userEmailLower() || existing().email == request.auth.token.email || existing().invitedBy == request.auth.uid);
       allow create: if isVerifiedUser() && isValidId(inviteId) &&
         isValidInvite(incoming()) &&
         isHouseholdAdmin(incoming().householdId) &&
@@ -360,16 +360,18 @@ service cloud.firestore {
         incoming().id == existing().id &&
         incoming().householdId == existing().householdId &&
         incoming().email == existing().email &&
-        incoming().role == existing().role &&
         incoming().invitedBy == existing().invitedBy &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           (existing().email.lower() == userEmailLower() && existing().status == 'pending' && incoming().status == 'accepted' &&
+            incoming().role == existing().role &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
           (isHouseholdAdmin(existing().householdId) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'permissions', 'displayName', 'updatedAt']))
+            (incoming().role == existing().role || existing().status == 'pending') &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'permissions', 'displayName', 'role', 'updatedAt']))
         );
-      allow delete: if isVerifiedUser() && isValidId(inviteId) && isHouseholdAdmin(existing().householdId);
+      allow delete: if isVerifiedUser() && isValidId(inviteId) &&
+        (existing().invitedBy == request.auth.uid || isHouseholdAdmin(existing().householdId));
     }
 
     // Households Root
@@ -412,7 +414,10 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'permissions', 'status', 'updatedAt']);
-        allow delete: if isValidId(householdId) && isValidId(memberId) && isHouseholdAdmin(householdId) && memberId != request.auth.uid;
+        allow delete: if isValidId(householdId) && isValidId(memberId) && (
+          (isHouseholdAdmin(householdId) && memberId != request.auth.uid) ||
+          (isVerifiedUser() && existing().status == 'invited' && existing().email.lower() == userEmailLower())
+        );
       }
 
       // Kitchen Inventory

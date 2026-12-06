@@ -10,6 +10,7 @@ import {
   checkPendingInvites,
   createHouseholdCloud,
   createInviteCloud,
+  createInvitedMemberCloud,
   deleteBudgetCloud,
   deleteInventoryCloud,
   deleteShoppingItemCloud,
@@ -18,8 +19,11 @@ import {
   fetchInviteByIdCloud,
   makeSafeId,
   markNotificationReadCloud,
+  removeMemberCloud,
+  revokeInviteCloud,
   saveScanSessionCloud,
   updateHouseholdCloud,
+  updateInviteCloud,
   updateMemberRoleCloud,
   upsertBudgetCloud,
   upsertInventoryCloud,
@@ -50,9 +54,11 @@ import {
   type UserRole,
 } from '../types/homebase';
 import { computeBudgetProgress, computeNextDueDate, formatCurrency } from '../utils/finance';
+import { deduplicateHouseholdMembers, findLinkedInviteIds } from '../utils/family';
 import { computeInventoryStatus, findDuplicateShoppingItem, mapCategoryToDefaultImage } from '../utils/inventory';
 
 const PREVIEW_STORAGE_KEY = 'homebase_preview_workspace_v1';
+const PREVIEW_ACTIVE_SESSION_KEY = 'homebase_preview_active_v1';
 const WIDGETS_STORAGE_KEY = 'homebase_widgets_v1';
 
 interface ToastMessage {
@@ -141,7 +147,9 @@ interface HomeBaseContextValue {
   saveSavingsGoal: (goal: Omit<SavingsGoal, 'id' | 'createdBy' | 'contributions'> & { id?: string }) => Promise<void>;
   recordSavingsMovement: (goalId: string, amount: number, type: 'deposit' | 'withdrawal', note?: string) => Promise<void>;
   inviteHouseholdUser: (payload: { email: string; displayName: string; role: 'member' | 'staff'; permissions?: MemberPermissions }) => Promise<HouseholdInvite | null>;
-  updateMemberAccess: (memberId: string, role: UserRole, permissions: MemberPermissions, status: 'active' | 'suspended') => Promise<void>;
+  updateMemberAccess: (memberId: string, role: UserRole, permissions: MemberPermissions, status: 'active' | 'invited' | 'suspended') => Promise<void>;
+  removeMember: (memberId: string) => Promise<void>;
+  revokeInvite: (inviteId: string) => Promise<void>;
   updateHouseholdSettings: (updates: Partial<Pick<Household, 'name' | 'currency' | 'dateFormat' | 'language' | 'theme' | 'accentColor' | 'budgetAlertThresholds'>>) => Promise<void>;
   markNotificationRead: (notifId: string) => Promise<void>;
   // Low-stock prompt queue
@@ -207,7 +215,6 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [isPreviewMode, setIsPreviewMode] = useState(false);
   const [previewData, setPreviewData] = useState<HouseholdDataset | null>(null);
   const [previewMemberId, setPreviewMemberId] = useState<string>('preview-admin-1');
-  const [previewInvites, setPreviewInvites] = useState<HouseholdInvite[]>([]);
 
   const [cloudHouseholdId, setCloudHouseholdId] = useState<string | null>(null);
   const [cloudHousehold, setCloudHousehold] = useState<Household | null>(null);
@@ -270,11 +277,16 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch {
       loaded = null;
     }
-    const dataset = loaded ?? createPreviewHouseholdDataset();
+    const base = loaded ?? createPreviewHouseholdDataset();
+    const dataset: HouseholdDataset = {
+      ...base,
+      invites: base.invites ?? [],
+    };
     setPreviewData(dataset);
     setPreviewMemberId(dataset.members[0]?.uid || 'preview-admin-1');
     setIsPreviewMode(true);
     try {
+      sessionStorage.setItem(PREVIEW_ACTIVE_SESSION_KEY, '1');
       localStorage.setItem(PREVIEW_STORAGE_KEY, JSON.stringify(dataset));
     } catch {
       // ignore
@@ -295,7 +307,7 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
   }, []);
 
-  // Check ?autostart=1 and ?invite=... on mount
+  // Check ?autostart=1, session preview flag, and ?invite=... on mount
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const inviteCode = params.get('invite');
@@ -306,7 +318,13 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         // ignore storage failure
       }
     }
-    if (params.get('autostart') === '1') {
+    let wasPreviewActive = false;
+    try {
+      wasPreviewActive = sessionStorage.getItem(PREVIEW_ACTIVE_SESSION_KEY) === '1';
+    } catch {
+      wasPreviewActive = false;
+    }
+    if (params.get('autostart') === '1' || wasPreviewActive) {
       enterPreviewMode();
     }
   }, [enterPreviewMode]);
@@ -348,6 +366,11 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setAuthUser(user);
       if (user) {
         setIsPreviewMode(false);
+        try {
+          sessionStorage.removeItem(PREVIEW_ACTIVE_SESSION_KEY);
+        } catch {
+          // ignore
+        }
         try {
           const hid = await ensureUserProfile({
             uid: user.uid,
@@ -403,10 +426,12 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     );
 
+    let hadSelfMember = false;
     const unsubSelfMember = onSnapshot(
       doc(db, 'households', hid, 'members', authUser.uid),
       (snap) => {
         if (snap.exists()) {
+          hadSelfMember = true;
           const d = snap.data();
           const selfMember: HouseholdMember = {
             id: snap.id,
@@ -423,6 +448,12 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             const others = prev.filter((m) => m.uid !== selfMember.uid);
             return [selfMember, ...others];
           });
+        } else if (hadSelfMember) {
+          setCloudHouseholdId(null);
+          setCloudHousehold(null);
+          setCloudMembers([]);
+          setCloudInvites([]);
+          pushToast('Your membership in this household was removed.', 'info');
         }
       },
       (err) => {
@@ -596,14 +627,16 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (role === 'admin') {
         unsubs.push(
           onSnapshot(
-            query(collection(db, 'invites'), where('householdId', '==', hid), limit(40)),
+            query(collection(db, 'invites'), where('invitedBy', '==', authUser.uid), limit(40)),
             (snap) => {
               setCloudInvites(
-                snap.docs.map((d) => ({
-                  id: d.id,
-                  ...(d.data() as Omit<HouseholdInvite, 'id'>),
-                  createdAt: serializeTimestamp(d.data().createdAt),
-                }))
+                snap.docs
+                  .map((d) => ({
+                    id: d.id,
+                    ...(d.data() as Omit<HouseholdInvite, 'id'>),
+                    createdAt: serializeTimestamp(d.data().createdAt),
+                  }))
+                  .filter((inv) => inv.householdId === hid)
               );
             },
             (err) => handleFirestoreError(err, OperationType.LIST, 'invites')
@@ -685,10 +718,14 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const isCloudMode = Boolean(authUser && !isPreviewMode);
 
   const household = isPreviewMode ? previewData?.household ?? null : cloudHousehold;
-  const members = useMemo(
-    () => (isPreviewMode ? previewData?.members ?? [] : cloudMembers),
-    [isPreviewMode, previewData, cloudMembers]
+  const invites = useMemo(
+    () => (isPreviewMode ? previewData?.invites ?? [] : cloudInvites),
+    [isPreviewMode, previewData, cloudInvites]
   );
+  const members = useMemo(() => {
+    const raw = isPreviewMode ? previewData?.members ?? [] : cloudMembers;
+    return deduplicateHouseholdMembers(raw, invites);
+  }, [isPreviewMode, previewData, cloudMembers, invites]);
   const currentMember = useMemo(() => {
     if (isPreviewMode) {
       return members.find((m) => m.uid === previewMemberId) ?? members[0] ?? null;
@@ -749,7 +786,7 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return isStaff ? raw.filter((l) => !l.isFinancial) : raw;
   }, [isPreviewMode, previewData, cloudActivityLogs, isStaff]);
 
-  const invites = isPreviewMode ? previewInvites : cloudInvites;
+  // invites is derived above for member deduplication
 
   // Enforce staff navigation restriction automatically
   useEffect(() => {
@@ -797,6 +834,11 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [pushToast]);
 
   const signOutUser = useCallback(async () => {
+    try {
+      sessionStorage.removeItem(PREVIEW_ACTIVE_SESSION_KEY);
+    } catch {
+      // ignore
+    }
     if (isPreviewMode) {
       setIsPreviewMode(false);
       setPreviewData(null);
@@ -915,18 +957,20 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       for (const inv of payload.invites) {
         const cleanEmail = inv.email.trim().toLowerCase();
         if (!cleanEmail || cleanEmail.length < 3) continue;
+        const inviteRecord: HouseholdInvite = {
+          id: makeSafeId('inv'),
+          householdId: hid,
+          householdName: newHousehold.name,
+          email: cleanEmail,
+          displayName: inv.displayName.trim() || cleanEmail.split('@')[0],
+          role: inv.role,
+          permissions: DEFAULT_PERMISSIONS_BY_ROLE[inv.role],
+          status: 'pending',
+          invitedBy: authUser.uid,
+        };
         try {
-          await createInviteCloud({
-            id: makeSafeId('inv'),
-            householdId: hid,
-            householdName: newHousehold.name,
-            email: cleanEmail,
-            displayName: inv.displayName.trim(),
-            role: inv.role,
-            permissions: DEFAULT_PERMISSIONS_BY_ROLE[inv.role],
-            status: 'pending',
-            invitedBy: authUser.uid,
-          });
+          await createInviteCloud(inviteRecord);
+          await createInvitedMemberCloud(hid, inviteRecord);
         } catch (invErr) {
           console.error(invErr);
           failedInvites += 1;
@@ -981,13 +1025,17 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         throw new Error('Enter a valid invite code or paste the join family link.');
       }
       if (isPreviewMode) {
-        const match = previewInvites.find((i) => i.id === code && i.status === 'pending');
+        const match = invites.find((i) => i.id === code && i.status === 'pending');
         if (!match) {
           throw new Error('No pending preview invitation matched that code.');
         }
-        setPreviewInvites((prev) =>
-          prev.map((i) => (i.id === match.id ? { ...i, status: 'accepted' } : i))
-        );
+        commitPreview((prev) => ({
+          ...prev,
+          invites: (prev.invites ?? []).map((i) => (i.id === match.id ? { ...i, status: 'accepted' } : i)),
+          members: prev.members.map((m) =>
+            m.id === match.id || m.invitedBy === match.id ? { ...m, status: 'active' } : m
+          ),
+        }));
         pushToast(`Joined ${match.householdName} in preview mode.`, 'success');
         return;
       }
@@ -1003,7 +1051,7 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       await acceptInvite(inv);
     },
-    [isPreviewMode, previewInvites, authUser, acceptInvite, pushToast]
+    [isPreviewMode, invites, commitPreview, authUser, acceptInvite, pushToast]
   );
 
   const saveInventoryItem: HomeBaseContextValue['saveInventoryItem'] = useCallback(
@@ -1800,23 +1848,24 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       };
       if (isPreviewMode) {
         const previewMember: HouseholdMember = {
-          id: makeSafeId('prev-m'),
-          uid: makeSafeId('prev-uid'),
+          id: invite.id,
+          uid: invite.id,
           email: invite.email,
-          displayName: invite.displayName || 'New Member',
+          displayName: invite.displayName || 'Invited Member',
           role,
           permissions: perms,
-          status: 'active',
-          invitedBy: currentMember.uid,
+          status: 'invited',
+          invitedBy: invite.id,
           createdAt: new Date().toISOString(),
         };
-        setPreviewInvites((prev) => [invite, ...prev]);
         commitPreview((prev) => ({
           ...prev,
+          invites: [invite, ...(prev.invites ?? [])],
           members: [...prev.members, previewMember],
         }));
       } else {
         await createInviteCloud(invite);
+        await createInvitedMemberCloud(household.id, invite);
       }
       await recordActivityAndNotify({
         action: 'Invited household member',
@@ -1824,7 +1873,7 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         summary: `Invited ${invite.displayName} (${invite.email}) as ${role === 'staff' ? 'Household Staff' : 'Family Member'}.`,
         isFinancial: false,
       });
-      pushToast(`Invitation created for ${invite.email}.`, 'success');
+      pushToast(`${invite.displayName} saved to household and invitation created.`, 'success');
       return invite;
     },
     [household, currentMember, isAdmin, isPreviewMode, commitPreview, recordActivityAndNotify, pushToast]
@@ -1833,19 +1882,103 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const updateMemberAccess: HomeBaseContextValue['updateMemberAccess'] = useCallback(
     async (memberId, role, permissions, status) => {
       if (!household || !isAdmin) return;
+      const target = members.find((m) => m.uid === memberId || m.id === memberId);
+      const nextStatus = target?.status === 'invited' && status === 'active' ? 'invited' : status;
       if (isPreviewMode) {
         commitPreview((prev) => ({
           ...prev,
           members: prev.members.map((m) =>
-            m.uid === memberId ? { ...m, role, permissions, status } : m
+            m.uid === memberId || m.id === memberId
+              ? { ...m, role, permissions, status: nextStatus }
+              : m
+          ),
+          invites: (prev.invites ?? []).map((inv) =>
+            inv.id === memberId || inv.id === target?.invitedBy
+              ? {
+                  ...inv,
+                  role: role === 'staff' ? 'staff' : 'member',
+                  permissions,
+                }
+              : inv
           ),
         }));
       } else {
-        await updateMemberRoleCloud(household.id, memberId, { role, permissions, status });
+        await updateMemberRoleCloud(household.id, memberId, { role, permissions, status: nextStatus });
+        if (target?.status === 'invited') {
+          const inviteId = target.invitedBy || target.id;
+          try {
+            await updateInviteCloud(inviteId, {
+              role: role === 'staff' ? 'staff' : 'member',
+              permissions,
+            });
+          } catch {
+            // Ignore if linked invite already deleted or accepted
+          }
+        }
       }
       pushToast('Member permissions updated.', 'success');
     },
-    [household, isAdmin, isPreviewMode, commitPreview, pushToast]
+    [household, isAdmin, members, isPreviewMode, commitPreview, pushToast]
+  );
+
+  const removeMember = useCallback(
+    async (memberId: string) => {
+      if (!household || !currentMember || !isAdmin) return;
+      if (memberId === currentMember.uid) {
+        pushToast('You cannot remove your own admin account.', 'warning');
+        return;
+      }
+      const target = members.find((m) => m.uid === memberId || m.id === memberId);
+      if (!target) return;
+      const linkedInviteIds = findLinkedInviteIds(target, invites);
+
+      if (isPreviewMode) {
+        commitPreview((prev) => ({
+          ...prev,
+          members: prev.members.filter((m) => m.uid !== memberId && m.id !== memberId),
+          invites: (prev.invites ?? []).filter((inv) => !linkedInviteIds.includes(inv.id)),
+        }));
+      } else {
+        await removeMemberCloud(household.id, target.id || memberId, linkedInviteIds);
+      }
+
+      await recordActivityAndNotify({
+        action: 'Removed household member',
+        category: 'family',
+        summary: `Removed ${target.displayName} (${target.email}) from ${household.name}.`,
+        isFinancial: false,
+      });
+      pushToast(`${target.displayName} removed from the household.`, 'info');
+    },
+    [household, currentMember, isAdmin, members, invites, isPreviewMode, commitPreview, recordActivityAndNotify, pushToast]
+  );
+
+  const revokeInvite = useCallback(
+    async (inviteId: string) => {
+      if (!household || !currentMember || !isAdmin) return;
+      const targetInv = invites.find((i) => i.id === inviteId);
+      if (isPreviewMode) {
+        commitPreview((prev) => ({
+          ...prev,
+          invites: (prev.invites ?? []).filter((inv) => inv.id !== inviteId),
+          members: prev.members.filter(
+            (m) => !(m.status === 'invited' && (m.id === inviteId || m.invitedBy === inviteId))
+          ),
+        }));
+      } else {
+        await revokeInviteCloud(household.id, inviteId);
+      }
+      if (targetInv) {
+        await recordActivityAndNotify({
+          action: 'Revoked invitation',
+          category: 'family',
+          summary: `Revoked invitation for ${targetInv.displayName || targetInv.email}.`,
+          isFinancial: false,
+        });
+      }
+      pushToast('Invitation revoked and removed.', 'info');
+    },
+    [household, currentMember, isAdmin, invites, isPreviewMode, commitPreview, recordActivityAndNotify, pushToast]
   );
 
   const updateHouseholdSettings: HomeBaseContextValue['updateHouseholdSettings'] = useCallback(
@@ -1940,6 +2073,8 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     recordSavingsMovement,
     inviteHouseholdUser,
     updateMemberAccess,
+    removeMember,
+    revokeInvite,
     updateHouseholdSettings,
     markNotificationRead,
     lowStockPromptItem,

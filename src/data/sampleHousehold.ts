@@ -3,6 +3,7 @@ import {
   type ActivityLog,
   type Budget,
   type Household,
+  type HouseholdInvite,
   type HouseholdMember,
   type HouseholdNotification,
   type InventoryHistoryEntry,
@@ -18,6 +19,7 @@ import { mapCategoryToDefaultImage } from '../utils/inventory';
 export interface HouseholdDataset {
   household: Household;
   members: HouseholdMember[];
+  invites?: HouseholdInvite[];
   inventory: InventoryItem[];
   inventoryHistory: InventoryHistoryEntry[];
   scans: ScanSession[];
@@ -542,6 +544,7 @@ export function createPreviewHouseholdDataset(): HouseholdDataset {
   return {
     household,
     members,
+    invites: [],
     inventory,
     inventoryHistory,
     scans,

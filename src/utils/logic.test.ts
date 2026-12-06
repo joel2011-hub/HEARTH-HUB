@@ -246,3 +246,66 @@ test('daily/monthly cashflow graph series and calendar grid aggregate accurately
   assert.equal(dec28.dueRecurring.length, 1);
   assert.equal(dec28.dueRecurring[0].title, 'Fiber Internet');
 });
+
+test('family member deduplication, invite linking, and removal permissions behave cleanly', async () => {
+  const { deduplicateHouseholdMembers, findLinkedInviteIds, canRemoveHouseholdMember } = await import('./family');
+  const { DEFAULT_PERMISSIONS_BY_ROLE } = await import('../types/homebase');
+
+  const admin = {
+    id: 'uid-admin',
+    uid: 'uid-admin',
+    email: 'admin@example.com',
+    displayName: 'Tunde',
+    role: 'admin' as const,
+    permissions: DEFAULT_PERMISSIONS_BY_ROLE.admin,
+    status: 'active' as const,
+  };
+  const pendingMember = {
+    id: 'inv-101',
+    uid: 'inv-101',
+    email: 'chinedu@example.com',
+    displayName: 'Chinedu',
+    role: 'member' as const,
+    permissions: DEFAULT_PERMISSIONS_BY_ROLE.member,
+    status: 'invited' as const,
+    invitedBy: 'inv-101',
+  };
+  const joinedMember = {
+    id: 'uid-chinedu',
+    uid: 'uid-chinedu',
+    email: 'chinedu@example.com',
+    displayName: 'Chinedu',
+    role: 'member' as const,
+    permissions: DEFAULT_PERMISSIONS_BY_ROLE.member,
+    status: 'active' as const,
+    invitedBy: 'inv-101',
+  };
+
+  // Pending invited member appears permanently when not yet accepted
+  assert.equal(deduplicateHouseholdMembers([admin, pendingMember], []).length, 2);
+  // Once accepted/active, duplicate placeholder is hidden cleanly
+  const deduped = deduplicateHouseholdMembers([admin, pendingMember, joinedMember], []);
+  assert.equal(deduped.length, 2);
+  assert.equal(deduped[1].uid, 'uid-chinedu');
+
+  // Linked invites are resolved for removal
+  const linked = findLinkedInviteIds(pendingMember, [
+    {
+      id: 'inv-101',
+      householdId: 'hb-1',
+      householdName: 'Home',
+      email: 'chinedu@example.com',
+      role: 'member',
+      permissions: DEFAULT_PERMISSIONS_BY_ROLE.member,
+      status: 'pending',
+      invitedBy: 'uid-admin',
+    },
+  ]);
+  assert.deepEqual(linked, ['inv-101']);
+
+  // Admin cannot remove self, can remove other members, non-admin cannot remove anyone
+  assert.equal(canRemoveHouseholdMember(admin, 'uid-admin', true), false);
+  assert.equal(canRemoveHouseholdMember(pendingMember, 'uid-admin', true), true);
+  assert.equal(canRemoveHouseholdMember(pendingMember, 'uid-other', false), false);
+});
+
