@@ -31,6 +31,9 @@ import type {
   UserRole,
 } from '../types/homebase';
 import { DEFAULT_PERMISSIONS_BY_ROLE } from '../types/homebase';
+import { sanitizeMemberPermissions } from '../utils/family';
+
+export { sanitizeMemberPermissions };
 
 export function makeSafeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 10);
@@ -197,7 +200,7 @@ export async function acceptHouseholdInvite(
       email: user.email.trim().toLowerCase().slice(0, 200),
       displayName: safeDisplayName,
       role: invite.role,
-      permissions: invite.permissions,
+      permissions: sanitizeMemberPermissions(invite.permissions, invite.role),
       status: 'active',
       invitedBy: invite.id,
       createdAt: serverTimestamp(),
@@ -642,47 +645,45 @@ export async function upsertSavingsGoalCloud(
   }
 }
 
-export async function createInviteCloud(invite: HouseholdInvite): Promise<void> {
-  const path = `invites/${invite.id}`;
+export async function createInviteAndMemberCloud(
+  householdId: string,
+  invite: HouseholdInvite
+): Promise<void> {
+  const path = `households/${householdId}/members/${invite.id}`;
+  const cleanEmail = invite.email.trim().toLowerCase().slice(0, 200);
+  const safeDisplayName =
+    (invite.displayName || cleanEmail.split('@')[0] || 'Invited Member').trim().slice(0, 100) ||
+    'Invited Member';
+  const safeHouseholdName = (invite.householdName || 'My HomeBase').trim().slice(0, 100) || 'My HomeBase';
+  const safePermissions = sanitizeMemberPermissions(invite.permissions, invite.role);
+
   try {
-    await setDoc(doc(db, 'invites', invite.id), {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'invites', invite.id), {
       id: invite.id,
-      householdId: invite.householdId,
-      householdName: invite.householdName.slice(0, 100),
-      email: invite.email.toLowerCase().slice(0, 200),
-      ...(invite.displayName ? { displayName: invite.displayName.slice(0, 100) } : {}),
+      householdId,
+      householdName: safeHouseholdName,
+      email: cleanEmail,
+      displayName: safeDisplayName,
       role: invite.role,
-      permissions: invite.permissions,
+      permissions: safePermissions,
       status: 'pending',
       invitedBy: invite.invitedBy,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, path);
-  }
-}
-
-export async function createInvitedMemberCloud(
-  householdId: string,
-  invite: HouseholdInvite
-): Promise<void> {
-  const path = `households/${householdId}/members/${invite.id}`;
-  const safeName =
-    (invite.displayName || invite.email.split('@')[0] || 'Invited Member').trim().slice(0, 100) ||
-    'Invited Member';
-  try {
-    await setDoc(doc(db, 'households', householdId, 'members', invite.id), {
+    batch.set(doc(db, 'households', householdId, 'members', invite.id), {
       uid: invite.id,
-      email: invite.email.trim().toLowerCase().slice(0, 200),
-      displayName: safeName,
+      email: cleanEmail,
+      displayName: safeDisplayName,
       role: invite.role,
-      permissions: invite.permissions,
+      permissions: safePermissions,
       status: 'invited',
       invitedBy: invite.id,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }
@@ -694,10 +695,22 @@ export async function updateInviteCloud(
 ): Promise<void> {
   const path = `invites/${inviteId}`;
   try {
-    await updateDoc(doc(db, 'invites', inviteId), {
-      ...updates,
+    const payload: Record<string, unknown> = {
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (updates.role) {
+      payload.role = updates.role;
+    }
+    if (updates.permissions) {
+      payload.permissions = sanitizeMemberPermissions(updates.permissions, updates.role || 'member');
+    }
+    if (typeof updates.displayName === 'string') {
+      payload.displayName = updates.displayName.trim().slice(0, 100);
+    }
+    if (updates.status) {
+      payload.status = updates.status;
+    }
+    await updateDoc(doc(db, 'invites', inviteId), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -711,12 +724,39 @@ export async function updateMemberRoleCloud(
     permissions: MemberPermissions;
     status: 'active' | 'invited' | 'suspended';
     displayName?: string;
+    fallbackMember?: {
+      email: string;
+      displayName: string;
+      invitedBy?: string;
+    };
   }
 ): Promise<void> {
   const path = `households/${householdId}/members/${memberId}`;
+  const safePermissions = sanitizeMemberPermissions(updates.permissions, updates.role);
   try {
-    await updateDoc(doc(db, 'households', householdId, 'members', memberId), {
-      ...updates,
+    const memRef = doc(db, 'households', householdId, 'members', memberId);
+    const existing = await getDoc(memRef);
+    if (!existing.exists() && updates.fallbackMember) {
+      await setDoc(memRef, {
+        uid: memberId,
+        email: updates.fallbackMember.email.trim().toLowerCase().slice(0, 200),
+        displayName: (updates.displayName || updates.fallbackMember.displayName || 'Invited Member')
+          .trim()
+          .slice(0, 100),
+        role: updates.role,
+        permissions: safePermissions,
+        status: updates.status,
+        ...(updates.fallbackMember.invitedBy ? { invitedBy: updates.fallbackMember.invitedBy } : {}),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+    await updateDoc(memRef, {
+      role: updates.role,
+      permissions: safePermissions,
+      status: updates.status,
+      ...(updates.displayName ? { displayName: updates.displayName.trim().slice(0, 100) } : {}),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -731,15 +771,27 @@ export async function removeMemberCloud(
 ): Promise<void> {
   const path = `households/${householdId}/members/${memberId}`;
   try {
-    await deleteDoc(doc(db, 'households', householdId, 'members', memberId));
+    const batch = writeBatch(db);
+    const memberRef = doc(db, 'households', householdId, 'members', memberId);
+    const memberSnap = await getDoc(memberRef);
+    if (memberSnap.exists()) {
+      batch.delete(memberRef);
+    }
+
     for (const invId of linkedInviteIds) {
       if (!invId) continue;
+      const invRef = doc(db, 'invites', invId);
       try {
-        await deleteDoc(doc(db, 'invites', invId));
+        const invSnap = await getDoc(invRef);
+        if (invSnap.exists()) {
+          batch.delete(invRef);
+        }
       } catch {
-        // Ignore if invite does not exist or was already cleaned up
+        // Ignore inaccessible or already-removed invite
       }
     }
+
+    await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -748,12 +800,24 @@ export async function removeMemberCloud(
 export async function revokeInviteCloud(householdId: string, inviteId: string): Promise<void> {
   const path = `invites/${inviteId}`;
   try {
-    await deleteDoc(doc(db, 'invites', inviteId));
+    const batch = writeBatch(db);
+    const invRef = doc(db, 'invites', inviteId);
+    const invSnap = await getDoc(invRef);
+    if (invSnap.exists()) {
+      batch.delete(invRef);
+    }
+
+    const memRef = doc(db, 'households', householdId, 'members', inviteId);
     try {
-      await deleteDoc(doc(db, 'households', householdId, 'members', inviteId));
+      const memSnap = await getDoc(memRef);
+      if (memSnap.exists()) {
+        batch.delete(memRef);
+      }
     } catch {
       // Ignore if placeholder member doc does not exist
     }
+
+    await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }

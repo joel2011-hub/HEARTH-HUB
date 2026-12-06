@@ -1,4 +1,23 @@
-import type { HouseholdInvite, HouseholdMember } from '../types/homebase';
+import { DEFAULT_PERMISSIONS_BY_ROLE, type HouseholdInvite, type HouseholdMember, type MemberPermissions, type UserRole } from '../types/homebase';
+
+export function sanitizeMemberPermissions(
+  perms: Partial<MemberPermissions> | undefined,
+  role: UserRole
+): MemberPermissions {
+  const base = DEFAULT_PERMISSIONS_BY_ROLE[role];
+  if (role === 'staff') {
+    return { ...DEFAULT_PERMISSIONS_BY_ROLE.staff };
+  }
+  return {
+    viewInventory: Boolean(perms?.viewInventory ?? base.viewInventory),
+    editInventory: Boolean(perms?.editInventory ?? base.editInventory),
+    useScanner: Boolean(perms?.useScanner ?? base.useScanner),
+    manageShopping: Boolean(perms?.manageShopping ?? base.manageShopping),
+    recordExpenses: Boolean(perms?.recordExpenses ?? base.recordExpenses),
+    viewBudgets: Boolean(perms?.viewBudgets ?? base.viewBudgets),
+    manageSavings: Boolean(perms?.manageSavings ?? base.manageSavings),
+  };
+}
 
 export function deduplicateHouseholdMembers(
   members: HouseholdMember[],
@@ -34,12 +53,38 @@ export function deduplicateHouseholdMembers(
 
   // Deduplicate placeholder docs by email if admin invited same email twice
   const seenInvitedEmails = new Set<string>();
+  const seenInviteIds = new Set<string>();
   const uniqueInvited = pendingInvited.filter((m) => {
     const emailLower = m.email.trim().toLowerCase();
     if (seenInvitedEmails.has(emailLower)) return false;
     seenInvitedEmails.add(emailLower);
+    seenInviteIds.add(m.id);
+    if (m.invitedBy) seenInviteIds.add(m.invitedBy);
     return true;
   });
+
+  // Fallback synthesis: if a pending invite exists in /invites without a placeholder member doc,
+  // still display it permanently in the directory until accepted or revoked/removed.
+  for (const inv of invites) {
+    if (inv.status !== 'pending') continue;
+    const emailLower = inv.email.trim().toLowerCase();
+    if (realEmails.has(emailLower)) continue;
+    if (seenInviteIds.has(inv.id) || seenInvitedEmails.has(emailLower)) continue;
+
+    seenInvitedEmails.add(emailLower);
+    seenInviteIds.add(inv.id);
+    uniqueInvited.push({
+      id: inv.id,
+      uid: inv.id,
+      email: emailLower,
+      displayName: (inv.displayName || emailLower.split('@')[0] || 'Invited Member').trim(),
+      role: inv.role,
+      permissions: inv.permissions,
+      status: 'invited',
+      invitedBy: inv.id,
+      createdAt: inv.createdAt,
+    });
+  }
 
   return [...realMembers, ...uniqueInvited];
 }

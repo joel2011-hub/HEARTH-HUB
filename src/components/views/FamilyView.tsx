@@ -68,6 +68,7 @@ export const FamilyView: React.FC = () => {
   const [inviteRole, setInviteRole] = useState<'member' | 'staff'>('member');
   const [invitePerms, setInvitePerms] = useState<MemberPermissions>(DEFAULT_PERMISSIONS_BY_ROLE.member);
   const [inviting, setInviting] = useState(false);
+  const [inviteError, setInviteError] = useState('');
   const [createdInvite, setCreatedInvite] = useState<HouseholdInvite | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -81,6 +82,7 @@ export const FamilyView: React.FC = () => {
   const [editPerms, setEditPerms] = useState<MemberPermissions>(DEFAULT_PERMISSIONS_BY_ROLE.member);
   const [editStatus, setEditStatus] = useState<'active' | 'invited' | 'suspended'>('active');
   const [savingAccess, setSavingAccess] = useState(false);
+  const [accessError, setAccessError] = useState('');
 
   const [memberToRemove, setMemberToRemove] = useState<HouseholdMember | null>(null);
   const [removingMember, setRemovingMember] = useState(false);
@@ -109,6 +111,7 @@ export const FamilyView: React.FC = () => {
   const openInviteModal = () => {
     setInviteName('');
     setInviteEmail('');
+    setInviteError('');
     setInviteRole('member');
     setInvitePerms(DEFAULT_PERMISSIONS_BY_ROLE.member);
     setCreatedInvite(null);
@@ -122,8 +125,9 @@ export const FamilyView: React.FC = () => {
 
   const handleCreateInvite = async (e: React.FormEvent) => {
     e.preventDefault();
+    setInviteError('');
     if (!inviteEmail.trim()) {
-      pushToast('Please enter an email address to send an invitation.', 'warning');
+      setInviteError('Please enter an email address to send an invitation.');
       return;
     }
     setInviting(true);
@@ -139,6 +143,10 @@ export const FamilyView: React.FC = () => {
       } else {
         setInviteOpen(false);
       }
+    } catch (err) {
+      const msg = extractReadableError(err, 'Could not save member invitation.');
+      setInviteError(msg);
+      pushToast(msg, 'error');
     } finally {
       setInviting(false);
     }
@@ -160,6 +168,7 @@ export const FamilyView: React.FC = () => {
   };
 
   const openEditMember = (member: HouseholdMember) => {
+    setAccessError('');
     setEditingMember(member);
     setEditRole(member.role);
     setEditPerms(member.permissions);
@@ -174,11 +183,16 @@ export const FamilyView: React.FC = () => {
   const handleSaveAccess = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingMember) return;
+    setAccessError('');
     setSavingAccess(true);
     try {
       const finalPerms = editRole === 'staff' ? DEFAULT_PERMISSIONS_BY_ROLE.staff : editPerms;
       await updateMemberAccess(editingMember.uid, editRole, finalPerms, editStatus);
       setEditingMember(null);
+    } catch (err) {
+      const msg = extractReadableError(err, 'Could not update member permissions.');
+      setAccessError(msg);
+      pushToast(msg, 'error');
     } finally {
       setSavingAccess(false);
     }
@@ -284,7 +298,16 @@ export const FamilyView: React.FC = () => {
                     <span className="font-mono">{inv.id}</span>
                   </p>
                 </div>
-                <Button size="sm" onClick={() => acceptInvite(inv)}>
+                <Button
+                  size="sm"
+                  onClick={async () => {
+                    try {
+                      await acceptInvite(inv);
+                    } catch (err) {
+                      pushToast(extractReadableError(err, 'Could not accept invitation.'), 'error');
+                    }
+                  }}
+                >
                   Accept & Join Family
                 </Button>
               </div>
@@ -749,6 +772,12 @@ export const FamilyView: React.FC = () => {
             </div>
           )}
 
+          {inviteError && (
+            <div className="rounded-2xl bg-[#FCEAE8] dark:bg-[#381815] border border-[#C6382B]/25 p-3 text-xs text-[#9E2A1F] dark:text-[#FCA5A5]">
+              {inviteError}
+            </div>
+          )}
+
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="ghost" onClick={() => setInviteOpen(false)}>
               Cancel
@@ -801,8 +830,13 @@ export const FamilyView: React.FC = () => {
                   <Button
                     size="sm"
                     onClick={async () => {
-                      await acceptInvite(inv);
-                      setJoinOpen(false);
+                      setJoinError('');
+                      try {
+                        await acceptInvite(inv);
+                        setJoinOpen(false);
+                      } catch (err) {
+                        setJoinError(extractReadableError(err, 'Could not accept invitation.'));
+                      }
                     }}
                   >
                     Accept & Join
@@ -910,6 +944,12 @@ export const FamilyView: React.FC = () => {
                     </div>
                   </label>
                 ))}
+              </div>
+            )}
+
+            {accessError && (
+              <div className="rounded-2xl bg-[#FCEAE8] dark:bg-[#381815] border border-[#C6382B]/25 p-3 text-xs text-[#9E2A1F] dark:text-[#FCA5A5]">
+                {accessError}
               </div>
             )}
 

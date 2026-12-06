@@ -248,7 +248,7 @@ test('daily/monthly cashflow graph series and calendar grid aggregate accurately
 });
 
 test('family member deduplication, invite linking, and removal permissions behave cleanly', async () => {
-  const { deduplicateHouseholdMembers, findLinkedInviteIds, canRemoveHouseholdMember } = await import('./family');
+  const { deduplicateHouseholdMembers, findLinkedInviteIds, canRemoveHouseholdMember, sanitizeMemberPermissions } = await import('./family');
   const { DEFAULT_PERMISSIONS_BY_ROLE } = await import('../types/homebase');
 
   const admin = {
@@ -288,13 +288,47 @@ test('family member deduplication, invite linking, and removal permissions behav
   assert.equal(deduped.length, 2);
   assert.equal(deduped[1].uid, 'uid-chinedu');
 
-  // Linked invites are resolved for removal
+  // Legacy pending invites without a placeholder doc are synthesized into directory permanently
+  const synthesized = deduplicateHouseholdMembers([admin], [
+    {
+      id: 'inv-202',
+      householdId: 'hb-1',
+      householdName: 'Home',
+      email: 'Grace@Example.com',
+      displayName: 'Grace Okafor',
+      role: 'staff',
+      permissions: DEFAULT_PERMISSIONS_BY_ROLE.staff,
+      status: 'pending',
+      invitedBy: 'uid-admin',
+    },
+  ]);
+  assert.equal(synthesized.length, 2);
+  assert.equal(synthesized[1].status, 'invited');
+  assert.equal(synthesized[1].email, 'grace@example.com');
+
+  // Revoked invites are excluded and not synthesized
+  const afterRevoke = deduplicateHouseholdMembers([admin], [
+    {
+      id: 'inv-202',
+      householdId: 'hb-1',
+      householdName: 'Home',
+      email: 'grace@example.com',
+      displayName: 'Grace Okafor',
+      role: 'staff',
+      permissions: DEFAULT_PERMISSIONS_BY_ROLE.staff,
+      status: 'revoked',
+      invitedBy: 'uid-admin',
+    },
+  ]);
+  assert.equal(afterRevoke.length, 1);
+
+  // Linked invites are resolved for removal (case-insensitive)
   const linked = findLinkedInviteIds(pendingMember, [
     {
       id: 'inv-101',
       householdId: 'hb-1',
       householdName: 'Home',
-      email: 'chinedu@example.com',
+      email: 'CHINEDU@example.com',
       role: 'member',
       permissions: DEFAULT_PERMISSIONS_BY_ROLE.member,
       status: 'pending',
@@ -307,5 +341,11 @@ test('family member deduplication, invite linking, and removal permissions behav
   assert.equal(canRemoveHouseholdMember(admin, 'uid-admin', true), false);
   assert.equal(canRemoveHouseholdMember(pendingMember, 'uid-admin', true), true);
   assert.equal(canRemoveHouseholdMember(pendingMember, 'uid-other', false), false);
+
+  // Permission sanitization produces exact 7 boolean keys matching Firestore rules
+  const sanitizedStaff = sanitizeMemberPermissions({ viewBudgets: true } as never, 'staff');
+  assert.equal(sanitizedStaff.viewBudgets, false);
+  assert.equal(sanitizedStaff.useScanner, true);
+  assert.equal(Object.keys(sanitizedStaff).length, 7);
 });
 

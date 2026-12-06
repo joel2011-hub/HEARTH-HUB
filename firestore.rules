@@ -347,8 +347,11 @@ service cloud.firestore {
     match /invites/{inviteId} {
       allow get: if isVerifiedUser() && isValidId(inviteId) &&
         (existing().email.lower() == userEmailLower() || existing().invitedBy == request.auth.uid || isHouseholdAdmin(existing().householdId));
-      allow list: if isVerifiedUser() &&
-        (existing().email == userEmailLower() || existing().email == request.auth.token.email || existing().invitedBy == request.auth.uid);
+      allow list: if isVerifiedUser() && (
+        existing().invitedBy == request.auth.uid ||
+        existing().email == userEmailLower() ||
+        existing().email == request.auth.token.email
+      );
       allow create: if isVerifiedUser() && isValidId(inviteId) &&
         isValidInvite(incoming()) &&
         isHouseholdAdmin(incoming().householdId) &&
@@ -394,8 +397,12 @@ service cloud.firestore {
 
       // Members Subcollection
       match /members/{memberId} {
-        allow get: if isValidId(householdId) && isValidId(memberId) &&
-          (request.auth.uid == memberId || isNonStaff(householdId) || isSuperAdmin());
+        allow get: if isValidId(householdId) && isValidId(memberId) && (
+          request.auth.uid == memberId ||
+          isNonStaff(householdId) ||
+          isSuperAdmin() ||
+          (isVerifiedUser() && resource != null && existing().status == 'invited' && existing().email.lower() == userEmailLower())
+        );
         allow list: if isNonStaff(householdId);
         allow create: if isVerifiedUser() && isValidId(householdId) && isValidId(memberId) &&
           isValidMember(incoming()) &&

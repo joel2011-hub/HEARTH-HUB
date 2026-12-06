@@ -623,7 +623,17 @@ export const WelcomeOnboarding: React.FC = () => {
             )}
             {step < 5 ? (
               <Button
-                onClick={() => setStep((s) => s + 1)}
+                onClick={() => {
+                  if (step === 2 && inviteEmail.trim()) {
+                    if (!inviteEmail.includes('@')) {
+                      setErrorMsg('Please enter a valid email address or clear the invite field before continuing.');
+                      return;
+                    }
+                    addInviteDraft();
+                  }
+                  setErrorMsg(null);
+                  setStep((s) => s + 1);
+                }}
                 disabled={step === 1 && !householdName.trim()}
               >
                 Continue
