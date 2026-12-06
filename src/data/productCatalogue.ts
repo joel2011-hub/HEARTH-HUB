@@ -1390,6 +1390,204 @@ const SEED_SPECS: SeedProductSpec[] = [
     alt: ['Bandages', 'Adhesive strips'],
     price: 1400,
   }),
+
+  // =========================================================================
+  // NIGERIAN PROTEINS — MEAT & POULTRY
+  // =========================================================================
+  p('cat-chicken-soft', 'Chicken (Soft / Broiler)', 'Meat and poultry', ['MARKET', 'SUPERMARKET'], 'kg', {
+    alt: ['Soft chicken', 'Broiler chicken', 'Fresh chicken cuts'],
+    price: 4500,
+  }),
+  p('cat-chicken-hard', 'Chicken (Old Layer / Hard)', 'Meat and poultry', ['MARKET'], 'kg', {
+    alt: ['Old layer chicken', 'Hard chicken', 'Local chicken'],
+    price: 5200,
+  }),
+  p('cat-turkey-wings', 'Turkey wings', 'Meat and poultry', ['MARKET', 'SUPERMARKET'], 'kg', {
+    alt: ['Turkey parts', 'Turkey chunks'],
+    price: 6800,
+  }),
+  p('cat-fresh-beef', 'Fresh beef (Stew cut)', 'Meat and poultry', ['MARKET'], 'kg', {
+    alt: ['Stewing beef', 'Cow meat', 'Eran malu'],
+    price: 4800,
+  }),
+  p('cat-beef-brisket', 'Beef brisket & bones', 'Meat and poultry', ['MARKET'], 'kg', {
+    alt: ['Soup beef', 'Bone-in beef'],
+    price: 4200,
+  }),
+  p('cat-goat-meat', 'Goat meat (Ogunfe)', 'Meat and poultry', ['MARKET'], 'kg', {
+    alt: ['Ogunfe', 'Asun goat meat', 'Eran ewure'],
+    price: 6500,
+  }),
+  p('cat-shaki-tripe', 'Shaki (Beef tripe)', 'Meat and poultry', ['MARKET'], 'kg', {
+    alt: ['Beef tripe', 'Towel shaki', 'Inu eran'],
+    price: 4500,
+  }),
+  p('cat-cow-leg', 'Cow leg & tail', 'Meat and poultry', ['MARKET'], 'pieces', {
+    alt: ['Bokoto', 'Cow foot', 'Oxtail'],
+    price: 7500,
+  }),
+  p('cat-ponmo-soft', 'Ponmo (Cow skin)', 'Meat and poultry', ['MARKET'], 'pieces', {
+    alt: ['Brown ponmo', 'White ponmo', 'Kanda', 'Cow skin'],
+    price: 1200,
+  }),
+  p('cat-eggs-crate', 'Eggs (Crate of 30)', 'Meat and poultry', ['MARKET', 'SUPERMARKET'], 'crates', {
+    alt: ['Crate of eggs', 'Fresh farm eggs'],
+    price: 5800,
+  }),
+
+  // =========================================================================
+  // NIGERIAN PROTEINS — FISH & SEAFOOD
+  // =========================================================================
+  p('cat-titus-mackerel', 'Titus fish (Mackerel)', 'Fish and seafood', ['MARKET', 'SUPERMARKET'], 'kg', {
+    alt: ['Titus mackerel', 'Ice fish', 'Frozen mackerel'],
+    price: 3600,
+  }),
+  p('cat-catfish-fresh', 'Fresh catfish', 'Fish and seafood', ['MARKET'], 'kg', {
+    alt: ['Live catfish', 'Point and kill', 'Eja aro'],
+    price: 4200,
+  }),
+  p('cat-croaker-fish', 'Croaker fish', 'Fish and seafood', ['MARKET', 'SUPERMARKET'], 'kg', {
+    alt: ['Fresh croaker', 'White fish'],
+    price: 5500,
+  }),
+  p('cat-tilapia-fresh', 'Tilapia fish', 'Fish and seafood', ['MARKET', 'SUPERMARKET'], 'kg', {
+    alt: ['Fresh tilapia'],
+    price: 3800,
+  }),
+  p('cat-stockfish-body', 'Stockfish (Okporoko)', 'Fish and seafood', ['MARKET'], 'pieces', {
+    alt: ['Okporoko', 'Cod stockfish', 'Stockfish ear', 'Stockfish head'],
+    price: 8500,
+  }),
+  p('cat-smoked-catfish', 'Smoked / Dried catfish', 'Fish and seafood', ['MARKET'], 'pieces', {
+    alt: ['Mangala fish', 'Dry fish', 'Smoked eja aro'],
+    price: 3500,
+  }),
+  p('cat-periwinkle', 'Periwinkle', 'Fish and seafood', ['MARKET'], 'cups', {
+    alt: ['Shelled periwinkle', 'Mfi', 'Samu'],
+    price: 1500,
+  }),
+
+  // =========================================================================
+  // SWALLOWS & NIGERIAN FLOURS
+  // =========================================================================
+  p('cat-amala-yam-flour', 'Amala (Yam flour / Elubo)', 'Swallows', ['MARKET', 'SUPERMARKET'], 'kg', {
+    alt: ['Elubo isu', 'Black amala', 'Yam swallow flour'],
+    price: 2400,
+  }),
+  p('cat-amala-plantain-flour', 'Plantain flour (Amala)', 'Swallows', ['MARKET', 'SUPERMARKET'], 'kg', {
+    alt: ['Unripe plantain flour', 'Elubo ogede'],
+    price: 3200,
+  }),
+  p('cat-fufu-akpu', 'Fufu (Akpu / Cassava swallow)', 'Swallows', ['MARKET'], 'packs', {
+    alt: ['Akpu', 'Loi-loi', 'Wet cassava fufu', 'Pounded fufu'],
+    price: 1000,
+  }),
+  p('cat-pounded-yam-flour', 'Pounded yam flour (Poundo)', 'Swallows', ['SUPERMARKET', 'MARKET'], 'bags', {
+    brand: 'Golden Penny',
+    alt: ['Poundo yam', 'Pounded yam mix', 'GP Poundo'],
+    price: 4200,
+  }),
+  p('cat-wheat-swallow', 'Wheat flour swallow', 'Swallows', ['SUPERMARKET', 'MARKET'], 'bags', {
+    brand: 'Golden Penny',
+    alt: ['Golden Penny Wheat', 'Whole wheat swallow'],
+    price: 3600,
+  }),
+  p('cat-tuwo-shinkafa-rice', 'Tuwo shinkafa (Tuwo rice)', 'Swallows', ['MARKET'], 'kg', {
+    alt: ['Masa rice', 'Tuwo rice flour'],
+    price: 2100,
+  }),
+
+  // =========================================================================
+  // TUBERS & ROOTS
+  // =========================================================================
+  p('cat-yam-tubers', 'Yam tubers', 'Tubers and staples', ['MARKET'], 'tubers', {
+    alt: ['White yam', 'Abakaliki yam', 'Benue yam', 'Isu'],
+    price: 3500,
+  }),
+  p('cat-sweet-potatoes', 'Sweet potatoes', 'Tubers and staples', ['MARKET'], 'kg', {
+    alt: ['Red sweet potato', 'Anamo', 'Odunkun'],
+    price: 1800,
+  }),
+  p('cat-plantains-ripe-unripe', 'Plantains (Ripe & Unripe)', 'Tubers and staples', ['MARKET'], 'bunches', {
+    alt: ['Ogede agbagba', 'Green plantain', 'Yellow ripe plantain'],
+    price: 3000,
+  }),
+  p('cat-cocoyam', 'Cocoyam (Ede)', 'Tubers and staples', ['MARKET'], 'kg', {
+    alt: ['Taro', 'Soup thickening cocoyam', 'Ede ofe'],
+    price: 2200,
+  }),
+
+  // =========================================================================
+  // SOUP INGREDIENTS & LOCAL DELICACIES
+  // =========================================================================
+  p('cat-egusi-melon-seeds', 'Egusi (Melon seeds)', 'Soup ingredients', ['MARKET'], 'kg', {
+    alt: ['Hand-peeled egusi', 'Ground egusi', 'Melon seed'],
+    price: 4200,
+  }),
+  p('cat-ogbono-seeds', 'Ogbono seeds (Dika nut)', 'Soup ingredients', ['MARKET'], 'kg', {
+    alt: ['Draw soup seeds', 'Ground ogbono', 'Apon'],
+    price: 5800,
+  }),
+  p('cat-locust-beans-iru', 'Locust beans (Iru / Dawadawa)', 'Soup ingredients', ['MARKET'], 'packs', {
+    alt: ['Iru woro', 'Iru pete', 'Fermented locust beans', 'Dawadawa'],
+    price: 800,
+  }),
+  p('cat-uziza-leaves', 'Uziza leaves & seeds', 'Soup ingredients', ['MARKET'], 'bunches', {
+    alt: ['Hot leaf', 'Piper guineense', 'Uziza seeds'],
+    price: 700,
+  }),
+  p('cat-utazi-leaves', 'Utazi leaves', 'Soup ingredients', ['MARKET'], 'bunches', {
+    alt: ['Bitter pepper leaf', 'Gangronema'],
+    price: 600,
+  }),
+  p('cat-afang-leaves', 'Afang leaves (Ukazi)', 'Soup ingredients', ['MARKET'], 'bunches', {
+    alt: ['Ukazi leaves', 'Gnetum africanum', 'Sliced afang'],
+    price: 1200,
+  }),
+  p('cat-oha-leaves', 'Oha leaves', 'Soup ingredients', ['MARKET'], 'bunches', {
+    alt: ['Ora leaves', 'Pterocarpus'],
+    price: 800,
+  }),
+  p('cat-ewedu-leaves', 'Ewedu leaves (Jute)', 'Soup ingredients', ['MARKET'], 'bunches', {
+    alt: ['Jute mallow', 'Ayoyo', 'Kerenke'],
+    price: 500,
+  }),
+  p('cat-okpei-local-seasoning', 'Okpei (Traditional soup seasoning)', 'Soup ingredients', ['MARKET'], 'pieces', {
+    alt: ['Okpiye', 'Castor seed seasoning'],
+    price: 600,
+  }),
+
+  // =========================================================================
+  // BREAD & BAKERY
+  // =========================================================================
+  p('cat-agege-bread', 'Agege bread', 'Bread and bakery', ['MARKET', 'SUPERMARKET'], 'loaves', {
+    alt: ['Nigerian bakery bread', 'Uncut bread', 'Soft white bread'],
+    price: 900,
+  }),
+  p('cat-sliced-bread', 'Sliced family bread', 'Bread and bakery', ['SUPERMARKET'], 'loaves', {
+    brand: 'Valu / Bakers',
+    alt: ['Sandwich bread', 'Wheat sliced bread'],
+    price: 1200,
+  }),
+
+  // =========================================================================
+  // CONDIMENTS & SALAD INGREDIENTS
+  // =========================================================================
+  p('cat-mayonnaise', 'Mayonnaise', 'Condiments', ['SUPERMARKET'], 'bottles', {
+    brand: 'Bama',
+    alt: ['Bama Mayo', 'Heinz Mayonnaise', 'Real Mayonnaise'],
+    price: 2800,
+  }),
+  p('cat-salad-cream', 'Salad cream', 'Condiments', ['SUPERMARKET'], 'bottles', {
+    brand: 'Heinz',
+    alt: ['Heinz Salad Cream'],
+    price: 3200,
+  }),
+  p('cat-ketchup', 'Tomato ketchup', 'Condiments', ['SUPERMARKET'], 'bottles', {
+    brand: 'Heinz',
+    alt: ['Tomato sauce'],
+    price: 2100,
+  }),
 ];
 
 export const DEFAULT_CATALOGUE_PRODUCTS: CatalogProduct[] = SEED_SPECS.map((spec) => ({

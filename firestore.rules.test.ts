@@ -28,5 +28,6 @@ test('firestore.rules enforces email verification, path ID validation, taxonomy 
   assert.match(rules, /data\.status in \['active', 'invited', 'suspended'\]/);
   assert.match(rules, /existing\(\)\.invitedBy == request\.auth\.uid/);
   assert.match(rules, /existing\(\)\.status == 'invited' && existing\(\)\.email\.lower\(\) == userEmailLower\(\)/);
-  assert.match(rules, /!\(data\.name\.lower\(\) in \['market', 'supermarket', 'meat and poultry', 'meat & poultry'\]\)/);
+  assert.match(rules, /!\(data\.name\.lower\(\) in \['market', 'supermarket'\]\)/);
+  assert.match(rules, /!\(data\.category\.lower\(\) in \['market', 'supermarket'\]\)/);
 });

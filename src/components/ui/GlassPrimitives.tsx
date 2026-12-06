@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 
 export interface SegmentedOption<T extends string> {
   id: T;
@@ -23,6 +23,8 @@ export function SegmentedControl<T extends string>({
   size = 'sm',
   className = '',
 }: SegmentedControlProps<T>) {
+  const shouldReduceMotion = useReducedMotion();
+
   return (
     <div
       role="tablist"
@@ -37,7 +39,7 @@ export function SegmentedControl<T extends string>({
             role="tab"
             aria-selected={active}
             onClick={() => onChange(opt.id)}
-            className={`relative rounded-xl font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`relative rounded-xl font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hb-accent)] ${
               size === 'sm' ? 'px-3 py-1.5 text-xs' : 'px-4 py-2 text-sm'
             } ${
               active
@@ -48,7 +50,11 @@ export function SegmentedControl<T extends string>({
             {active && (
               <motion.span
                 layoutId={layoutId}
-                transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                transition={
+                  shouldReduceMotion
+                    ? { duration: 0 }
+                    : { type: 'spring', stiffness: 450, damping: 34 }
+                }
                 className="absolute inset-0 rounded-xl bg-white dark:bg-white/15 shadow-[0_2px_8px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
                 aria-hidden="true"
               />
@@ -78,6 +84,7 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
   label,
   sublabel,
 }) => {
+  const shouldReduceMotion = useReducedMotion();
   const clamped = Math.max(0, Math.min(100, percentage));
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
@@ -114,9 +121,9 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
           strokeWidth={strokeWidth}
           strokeLinecap="round"
           strokeDasharray={circumference}
-          initial={{ strokeDashoffset: circumference }}
+          initial={{ strokeDashoffset: shouldReduceMotion ? offset : circumference }}
           animate={{ strokeDashoffset: offset }}
-          transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
+          transition={shouldReduceMotion ? { duration: 0 } : { duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
         />
       </svg>
       {(label || sublabel) && (

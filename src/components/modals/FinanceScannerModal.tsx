@@ -367,29 +367,132 @@ export const FinanceScannerModal: React.FC<FinanceScannerModalProps> = ({
     setReceiptSummary('');
     setScanStage(
       pages.length > 0
-        ? `Reading ${pages.length} receipt photo(s) locally without AI...`
-        : 'Parsing receipt text...'
+        ? `Analyzing ${pages.length} receipt photo(s) with AI Vision...`
+        : 'Analyzing receipt text...'
     );
 
     try {
-      let ocrText = '';
-      if (pages.length > 0) {
-        ocrText = await runLocalOcrOnImages(
-          pages.map((p) => p.dataUrl),
-          ({ page, totalPages, progress }) => {
-            setScanStage(`Reading page ${page} of ${totalPages} offline (${progress}%)...`);
+      type NormalizedScanPayload = ReturnType<typeof parseOfflineReceiptText>;
+      let data: NormalizedScanPayload | null = null;
+      let usedAiVision = false;
+
+      // 1. Try Hybrid AI Vision (/api/scan-receipt) first when available
+      try {
+        const res = await fetch('/api/scan-receipt', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            images: pages.map((p) => ({
+              imageBase64: p.dataUrl.split(',')[1] || '',
+              mimeType: p.mimeType,
+            })),
+            rawText: receiptTextInput.trim(),
+            currency,
+            today: todayIso,
+            validCategories: validCategoryNames,
+            learnedHints: learnedMatches.slice(0, 40).map((m) => ({
+              rawText: m.rawText,
+              productName: m.productName,
+              category: m.category,
+            })),
+          }),
+        });
+
+        if (res.ok) {
+          const aiJson = (await res.json()) as Record<string, unknown>;
+          if (aiJson && typeof aiJson.canAnalyze === 'boolean') {
+            if (!aiJson.canAnalyze) {
+              setReceiptError(
+                String(aiJson.cannotAnalyzeReason || '') ||
+                  'Photo text was faint or unreadable. Photos stay attached—complete the item rows manually below.'
+              );
+              if (!reviewReady) startManualBlankReceipt();
+              return;
+            }
+            const rawItems = Array.isArray(aiJson.items) ? aiJson.items : [];
+            const rawPlace = String(aiJson.shoppingPlace || '').toUpperCase();
+            const normalizedPlace: ShoppingPlace | '' =
+              rawPlace === 'MARKET' || rawPlace === 'SUPERMARKET' ? (rawPlace as ShoppingPlace) : '';
+            const rawKind = String(aiJson.documentKind || '');
+            const validKinds: ReceiptDocumentKind[] = [
+              'supermarket_receipt',
+              'market_receipt',
+              'general_expense',
+              'invoice',
+              'bank_transfer',
+              'income_receipt',
+              'other',
+            ];
+            const docKindVal = validKinds.includes(rawKind as ReceiptDocumentKind)
+              ? (rawKind as ReceiptDocumentKind)
+              : normalizedPlace === 'MARKET'
+                ? 'market_receipt'
+                : 'supermarket_receipt';
+
+            data = {
+              canAnalyze: true,
+              cannotAnalyzeReason: '',
+              summary:
+                String(aiJson.summary || '') ||
+                `Analyzed with AI Vision (${rawItems.length} item${rawItems.length === 1 ? '' : 's'}).`,
+              rawExtractedText: String(aiJson.rawExtractedText || receiptTextInput.trim() || ''),
+              documentKind: docKindVal,
+              transactionType: aiJson.transactionType === 'income' ? 'income' : 'expense',
+              shoppingPlace: normalizedPlace,
+              merchant: String(aiJson.merchant || (normalizedPlace === 'MARKET' ? 'Local Market' : 'Supermarket')),
+              receiptDate: String(aiJson.receiptDate || todayIso),
+              receiptTime: String(aiJson.receiptTime || ''),
+              receiptNumber: String(aiJson.receiptNumber || ''),
+              transactionReference: String(aiJson.transactionReference || ''),
+              paymentMethod: String(aiJson.paymentMethod || 'Bank Transfer'),
+              subtotal: Math.max(0, Number(aiJson.subtotal) || 0),
+              discounts: Math.max(0, Number(aiJson.discounts) || 0),
+              tax: Math.max(0, Number(aiJson.tax) || 0),
+              vat: Math.max(0, Number(aiJson.vat) || 0),
+              deliveryCharges: Math.max(0, Number(aiJson.deliveryCharges) || 0),
+              serviceCharges: Math.max(0, Number(aiJson.serviceCharges) || 0),
+              finalTotal: Math.max(0, Number(aiJson.finalTotal) || 0),
+              items: rawItems.map((it: Record<string, unknown>) => ({
+                originalDescription: String(it.originalDescription || it.productName || ''),
+                productName: String(it.productName || it.originalDescription || ''),
+                brand: it.brand ? String(it.brand) : undefined,
+                quantity: Math.max(0.1, Number(it.quantity) || 1),
+                unit: String(it.unit || 'pieces'),
+                unitPrice: Math.max(0, Number(it.unitPrice) || 0),
+                totalPrice: Math.max(0, Number(it.totalPrice) || 0),
+                category: String(it.category || 'Needs Review'),
+                confidenceScore: typeof it.confidenceScore === 'number' ? it.confidenceScore : 90,
+              })),
+            };
+            usedAiVision = true;
           }
-        );
+        }
+      } catch {
+        // Fall through to offline OCR fallback seamlessly
       }
 
-      const combinedText = [ocrText, receiptTextInput.trim()].filter(Boolean).join('\n');
-      setScanStage('Matching items against Nigerian catalogue & learned abbreviations...');
+      // 2. Fallback to Local Tesseract OCR + Deterministic Parser
+      if (!data) {
+        let ocrText = '';
+        if (pages.length > 0) {
+          setScanStage(`Reading ${pages.length} receipt photo(s) with offline OCR...`);
+          ocrText = await runLocalOcrOnImages(
+            pages.map((p) => p.dataUrl),
+            ({ page, totalPages, progress }) => {
+              setScanStage(`Reading page ${page} of ${totalPages} offline (${progress}%)...`);
+            }
+          );
+        }
 
-      const data = parseOfflineReceiptText(combinedText, {
-        defaultDate: todayIso,
-        catalogProducts,
-        learnedMatches,
-      });
+        const combinedText = [ocrText, receiptTextInput.trim()].filter(Boolean).join('\n');
+        setScanStage('Matching items against Nigerian catalogue & learned abbreviations...');
+
+        data = parseOfflineReceiptText(combinedText, {
+          defaultDate: todayIso,
+          catalogProducts,
+          learnedMatches,
+        });
+      }
 
       if (!data.canAnalyze) {
         setReceiptError(
@@ -456,7 +559,7 @@ export const FinanceScannerModal: React.FC<FinanceScannerModalProps> = ({
           totalPrice: total > 0 ? total : Number((qty * unitPrice).toFixed(2)),
           category: chosenCategory,
           shoppingPlace: data.shoppingPlace || match.suggestedPlace,
-          confidence: match.confidence,
+          confidence: usedAiVision && match.confidence === 'low' ? 'medium' : match.confidence,
           confidenceScore: raw.confidenceScore ?? match.confidenceScore,
           syncToInventory: data.transactionType === 'expense',
         };
@@ -466,10 +569,12 @@ export const FinanceScannerModal: React.FC<FinanceScannerModalProps> = ({
       const computedFinal = Math.max(0, Number(data.finalTotal) || itemsSum);
       setFinalTotal(String(computedFinal));
       setLineItems(matchedItems.length > 0 ? matchedItems : [makeBlankLine()]);
-      setReceiptSummary(data.summary);
+      setReceiptSummary(
+        usedAiVision ? data.summary : `${data.summary} (Extracted via offline OCR fallback)`
+      );
       setReviewReady(true);
     } catch {
-      setReceiptError('Could not complete photo text extraction. Photos are still attached—complete items manually below.');
+      setReceiptError('Could not complete receipt extraction. Photos are still attached—complete items manually below.');
       if (!reviewReady) startManualBlankReceipt();
     } finally {
       setAnalyzingReceipt(false);
@@ -586,13 +691,63 @@ export const FinanceScannerModal: React.FC<FinanceScannerModalProps> = ({
     setSlipError('');
     setSlipSummary('');
     try {
-      let textToParse = (opts.text || '').trim();
-      if (opts.dataUrl) {
-        const ocr = await runLocalOcrOnImages([opts.dataUrl]);
-        textToParse = [ocr, textToParse].filter(Boolean).join('\n');
+      let data: ReturnType<typeof parseOfflineBankSlip> | null = null;
+      let usedAiVision = false;
+
+      try {
+        const res = await fetch('/api/scan-finance', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            imageBase64: opts.dataUrl ? opts.dataUrl.split(',')[1] || '' : undefined,
+            mimeType: opts.mimeType || 'image/jpeg',
+            rawText: (opts.text || '').trim(),
+            currency,
+            today: todayIso,
+          }),
+        });
+        if (res.ok) {
+          const aiJson = (await res.json()) as Record<string, unknown>;
+          if (aiJson && typeof aiJson.canAnalyze === 'boolean') {
+            if (!aiJson.canAnalyze) {
+              setSlipError(
+                String(aiJson.cannotAnalyzeReason || '') ||
+                  'Could not detect clear transactions. Add or edit entries manually below.'
+              );
+              if (drafts.length === 0) setDrafts([makeBlankDraft('expense')]);
+              return;
+            }
+            const txs = Array.isArray(aiJson.detectedTransactions) ? aiJson.detectedTransactions : [];
+            data = {
+              canAnalyze: true,
+              cannotAnalyzeReason: '',
+              summary: String(aiJson.summary || `Detected ${txs.length} transaction(s) via AI Vision.`),
+              detectedTransactions: txs.map((t: Record<string, unknown>) => ({
+                title: String(t.title || 'Scanned Entry'),
+                amount: Math.max(0, Number(t.amount) || 0),
+                type: t.type === 'income' ? 'income' : 'expense',
+                category: String(t.category || 'Other'),
+                date: String(t.date || todayIso),
+                paymentMethod: String(t.paymentMethod || 'Bank Transfer'),
+                description: String(t.description || ''),
+                confidence: typeof t.confidence === 'number' ? t.confidence : 90,
+              })),
+            };
+            usedAiVision = true;
+          }
+        }
+      } catch {
+        // Fall through to offline OCR fallback
       }
 
-      const data = parseOfflineBankSlip(textToParse, todayIso);
+      if (!data) {
+        let textToParse = (opts.text || '').trim();
+        if (opts.dataUrl) {
+          const ocr = await runLocalOcrOnImages([opts.dataUrl]);
+          textToParse = [ocr, textToParse].filter(Boolean).join('\n');
+        }
+        data = parseOfflineBankSlip(textToParse, todayIso);
+      }
 
       if (!data.canAnalyze) {
         setSlipError(
@@ -622,7 +777,7 @@ export const FinanceScannerModal: React.FC<FinanceScannerModalProps> = ({
         };
       });
 
-      setSlipSummary(data.summary);
+      setSlipSummary(usedAiVision ? data.summary : `${data.summary} (Offline OCR fallback)`);
       setDrafts(detected.length > 0 ? detected : [makeBlankDraft('expense')]);
     } catch {
       setSlipError('Could not read slip photo text. Enter rows manually below.');
@@ -673,7 +828,7 @@ export const FinanceScannerModal: React.FC<FinanceScannerModalProps> = ({
       open={open}
       onClose={onClose}
       title="Photo Receipt & Financial Scanner"
-      subtitle="Capture up to 5 Market or Supermarket receipt photos using offline OCR (no AI), or extract Bank Alerts."
+      subtitle="Capture up to 5 Market or Supermarket receipt photos with Hybrid AI Vision & instant offline OCR fallback, or extract Bank Alerts."
       maxWidthClass="max-w-5xl"
     >
       <div className="space-y-5">

@@ -27,7 +27,7 @@ import {
   type Transaction,
 } from '../../types/homebase';
 import { reconcileReceiptTotals } from '../../utils/catalogue';
-import { canLogRecurringForPeriod, formatCurrency, formatDisplayDate } from '../../utils/finance';
+import { canLogRecurringForPeriod, formatCurrency, formatDisplayDate, formatPdfCurrency } from '../../utils/finance';
 import { FinancialCalendar } from '../finance/FinancialCalendar';
 import { FinanceScannerModal } from '../modals/FinanceScannerModal';
 import { Button } from '../ui/Button';
@@ -240,10 +240,10 @@ export const TransactionsView: React.FC = () => {
   const exportReceiptPDF = (rec: ReceiptRecord) => {
     const doc = new jsPDF();
     doc.setFontSize(16);
-    doc.text(`${rec.merchant} — Receipt Record`, 14, 20);
+    doc.text(`${rec.merchant} - Receipt Record`, 14, 20);
     doc.setFontSize(10);
     doc.text(
-      `Date: ${rec.receiptDate} · Place: ${rec.shoppingPlace || 'General'} · Payment: ${rec.paymentMethod}`,
+      `Date: ${rec.receiptDate} | Place: ${rec.shoppingPlace || 'General'} | Payment: ${rec.paymentMethod}`,
       14,
       28
     );
@@ -255,7 +255,7 @@ export const TransactionsView: React.FC = () => {
     doc.setFontSize(9);
     for (const item of rec.items.slice(0, 32)) {
       doc.text(
-        `${item.productName} (${item.category}) — ${item.quantity} ${item.unit} @ ${formatCurrency(item.unitPrice, currency)} = ${formatCurrency(item.totalPrice, currency)}`,
+        `${item.productName} (${item.category}) - ${item.quantity} ${item.unit} @ ${formatPdfCurrency(item.unitPrice, rec.currency || currency)} = ${formatPdfCurrency(item.totalPrice, rec.currency || currency)}`,
         14,
         y
       );
@@ -264,7 +264,7 @@ export const TransactionsView: React.FC = () => {
     }
     y += 5;
     doc.setFontSize(11);
-    doc.text(`Total: ${formatCurrency(rec.totalAmount, currency)}`, 14, y);
+    doc.text(`Total: ${formatPdfCurrency(rec.totalAmount, rec.currency || currency)}`, 14, y);
     doc.save(`receipt-${rec.merchant.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${rec.receiptDate}.pdf`);
     pushToast('Receipt PDF downloaded.', 'success');
   };
@@ -453,8 +453,16 @@ export const TransactionsView: React.FC = () => {
                 return (
                   <article
                     key={rec.id}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => openReceiptDetail(rec)}
-                    className="rounded-[24px] glass-panel p-5 space-y-3.5 cursor-pointer transition-transform duration-150 hover:-translate-y-0.5"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        openReceiptDetail(rec);
+                      }
+                    }}
+                    className="rounded-[24px] glass-panel p-5 space-y-3.5 cursor-pointer transition-transform duration-150 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hb-accent)]"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">

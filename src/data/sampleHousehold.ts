@@ -18,6 +18,7 @@ import {
   type ShoppingListItem,
   type Transaction,
 } from '../types/homebase';
+import { getMonthEndIso } from '../utils/finance';
 import { mapCategoryToDefaultImage } from '../utils/inventory';
 
 export interface HouseholdDataset {
@@ -186,7 +187,7 @@ export function createPreviewHouseholdDataset(): HouseholdDataset {
   const now = new Date();
   const today = now.toISOString().slice(0, 10);
   const monthStart = `${today.slice(0, 7)}-01`;
-  const monthEnd = `${today.slice(0, 7)}-28`;
+  const monthEnd = getMonthEndIso(now);
   const adminUid = 'preview-admin-1';
   const memberUid = 'preview-member-2';
   const staffUid = 'preview-staff-3';

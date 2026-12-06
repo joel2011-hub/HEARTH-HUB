@@ -148,9 +148,67 @@ export const ScannerView: React.FC = () => {
     setExtractedOcrText('');
     setActiveScan(null);
     setSelectedMissingNames(new Set());
-    setAnalysisStep('Reading package labels from photo locally (no AI)...');
+    setAnalysisStep('Inspecting pantry photograph...');
 
     try {
+      // 1. First attempt: Server-Side Gemini Kitchen Vision Analysis
+      const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+      if (match) {
+        const mimeType = match[1];
+        const imageBase64 = match[2];
+        setAnalysisStep('Analyzing shelf with Gemini AI vision...');
+        try {
+          const aiResp = await fetch('/api/scan-kitchen', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              imageBase64,
+              mimeType,
+              inventoryItems: inventory.map((i) => ({
+                id: i.id,
+                name: i.name,
+                category: i.category,
+                quantity: i.quantity,
+                unit: i.unit,
+                status: i.status,
+              })),
+            }),
+          });
+
+          if (aiResp.ok) {
+            const data = await aiResp.json();
+            if (data.canAnalyze) {
+              const detectedItems = Array.isArray(data.detectedItems) ? data.detectedItems : [];
+              const partiallyHidden = Array.isArray(data.partiallyHidden) ? data.partiallyHidden : [];
+              const uncertainItems = Array.isArray(data.uncertainItems) ? data.uncertainItems : [];
+              const suspectedMissing = Array.isArray(data.suspectedMissing) ? data.suspectedMissing : [];
+
+              const created = await recordScanSession({
+                mode,
+                summary: data.summary || `AI Vision identified ${detectedItems.length} products on shelf.`,
+                detectedItems,
+                partiallyHidden,
+                uncertainItems,
+                suspectedMissing,
+                confirmedMissing: [],
+                status: 'pending_confirmation',
+              });
+
+              setActiveScan(created);
+              setSelectedMissingNames(
+                new Set(suspectedMissing.filter((s: { confidence?: number }) => (s.confidence ?? 0) >= 70).map((s: { name: string }) => s.name))
+              );
+              setScanNotice('Gemini AI Vision inspection complete. Confirm any missing supplies below.');
+              return;
+            }
+          }
+        } catch {
+          // Proceed to offline OCR fallback
+        }
+      }
+
+      // 2. High-accuracy local OCR fallback
+      setAnalysisStep('Reading package labels from photo locally...');
       const rawText = await runLocalOcrOnImages([dataUrl], ({ progress }) => {
         setAnalysisStep(`Reading photo labels offline (${progress}%)...`);
       });

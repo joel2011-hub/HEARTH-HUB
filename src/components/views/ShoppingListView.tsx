@@ -4,11 +4,13 @@ import {
   ArrowLeftRight,
   CheckCircle2,
   Eraser,
+  Minus,
   Plus,
   Search,
   ShoppingBag,
   Store,
   Trash2,
+  X,
   XCircle,
 } from 'lucide-react';
 import { useHomeBase } from '../../context/HomeBaseContext';
@@ -39,6 +41,9 @@ export const ShoppingListView: React.FC = () => {
     addShoppingItem,
     updateShoppingItem,
     moveShoppingItemPlace,
+    bulkMoveShoppingPlace,
+    bulkCompleteShoppingPurchase,
+    bulkRemoveShoppingItems,
     clearCompletedShopping,
     removeShoppingItem,
     completeShoppingPurchase,
@@ -74,6 +79,19 @@ export const ShoppingListView: React.FC = () => {
   const [paymentMethod, setPaymentMethod] = useState('Bank Transfer');
   const [purchaseNotes, setPurchaseNotes] = useState('');
   const [checkingOut, setCheckingOut] = useState(false);
+
+  // Bulk Selection & Bulk Checkout Modal
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkCheckoutOpen, setBulkCheckoutOpen] = useState(false);
+  const [bulkPlace, setBulkPlace] = useState<'KEEP' | ShoppingPlace>('KEEP');
+  const [bulkPaymentMethod, setBulkPaymentMethod] = useState('Bank Transfer');
+  const [bulkTotalPaid, setBulkTotalPaid] = useState('');
+  const [bulkNotes, setBulkNotes] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  // Inline price quick-edit (non-staff)
+  const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
+  const [editingPriceValue, setEditingPriceValue] = useState('');
 
   const summary = useMemo(() => computeShoppingSummary(shoppingList), [shoppingList]);
 
@@ -183,6 +201,85 @@ export const ShoppingListView: React.FC = () => {
       setCheckoutItem(null);
     } finally {
       setCheckingOut(false);
+    }
+  };
+
+  const selectedPendingItems = useMemo(
+    () => filtered.filter((item) => selectedIds.has(item.id) && item.status === 'pending'),
+    [filtered, selectedIds]
+  );
+
+  const selectedVisibleCount = useMemo(
+    () => filtered.filter((item) => selectedIds.has(item.id)).length,
+    [filtered, selectedIds]
+  );
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllVisible = () => {
+    if (filtered.length === 0) return;
+    const allSelected = filtered.every((item) => selectedIds.has(item.id));
+    if (allSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(filtered.map((item) => item.id)));
+    }
+  };
+
+  const openBulkCheckout = () => {
+    if (selectedPendingItems.length === 0) return;
+    const estSum = selectedPendingItems.reduce(
+      (sum, item) => sum + Math.round(item.estimatedPrice * item.requiredQuantity),
+      0
+    );
+    setBulkPlace(placeFilter === 'ALL' ? 'KEEP' : placeFilter);
+    setBulkPaymentMethod('Bank Transfer');
+    setBulkTotalPaid(String(estSum));
+    setBulkNotes('');
+    setBulkCheckoutOpen(true);
+  };
+
+  const handleBulkCheckoutSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (selectedPendingItems.length === 0) return;
+    setBulkBusy(true);
+    try {
+      await bulkCompleteShoppingPurchase({
+        itemIds: selectedPendingItems.map((i) => i.id),
+        paymentMethod: bulkPaymentMethod,
+        shoppingPlace: bulkPlace === 'KEEP' ? undefined : bulkPlace,
+        totalOverride: !isStaff && bulkTotalPaid !== '' ? Math.max(0, Number(bulkTotalPaid) || 0) : undefined,
+        notes: bulkNotes.trim() || undefined,
+      });
+      setBulkCheckoutOpen(false);
+      setSelectedIds(new Set());
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleQueueAllLowStock = async () => {
+    for (const inv of lowStockCandidates) {
+      await addShoppingItem({
+        productId: inv.productId,
+        name: inv.name,
+        brand: inv.brand,
+        category: inv.category,
+        shoppingPlace: inv.preferredPlace || inv.availablePlaces?.[0] || 'MARKET',
+        requiredQuantity: Math.max(1, inv.minStockLevel),
+        unit: inv.unit,
+        estimatedPrice: inv.purchasePrice || 2000,
+        priority: inv.status === 'out_of_stock' ? 'urgent' : 'high',
+        source: 'inventory',
+        inventoryItemId: inv.id,
+      });
     }
   };
 
@@ -323,6 +420,16 @@ export const ShoppingListView: React.FC = () => {
           </div>
         ) : (
           <div className="rounded-[26px] glass-panel divide-y glass-divider">
+            {canManage && lowStockCandidates.length > 1 && (
+              <div className="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 bg-amber-500/8">
+                <p className="text-xs font-medium text-[#9A5B13] dark:text-[#FCD34D]">
+                  {lowStockCandidates.length} pantry products are running low or out of stock.
+                </p>
+                <Button size="sm" onClick={handleQueueAllLowStock} icon={<Plus className="h-3.5 w-3.5" />}>
+                  Queue All Low Stock
+                </Button>
+              </div>
+            )}
             {lowStockCandidates.map((inv) => (
               <div key={inv.id} className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
                 <div className="space-y-1">
@@ -400,117 +507,291 @@ export const ShoppingListView: React.FC = () => {
           </p>
         </div>
       ) : (
-        <div className="rounded-[26px] glass-panel divide-y glass-divider">
-          {filtered.map((item) => {
-            const place: ShoppingPlace = item.shoppingPlace || 'SUPERMARKET';
-            const otherPlace: ShoppingPlace = place === 'MARKET' ? 'SUPERMARKET' : 'MARKET';
-            return (
-              <div
-                key={item.id}
-                className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-black/[0.015] dark:hover:bg-white/[0.02] transition-colors"
-              >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wider ${
-                        place === 'MARKET'
-                          ? 'bg-amber-500/15 text-[#9A5B13] dark:text-[#FCD34D]'
-                          : 'bg-emerald-500/15 text-[#15614B] dark:text-[#6EE7B7]'
-                      }`}
-                    >
-                      {place === 'MARKET' ? 'Market' : 'Supermarket'}
-                    </span>
-                    <span
-                      className={`font-display text-base font-semibold text-[#0E131B] dark:text-[#F4F6FA] ${
-                        item.status === 'purchased' ? 'line-through opacity-55' : ''
-                      }`}
-                    >
-                      {item.name}
-                    </span>
-                    {item.brand && (
-                      <span className="text-xs font-medium text-[var(--hb-accent)]">{item.brand}</span>
-                    )}
-                    <span
-                      className={`text-xs font-semibold capitalize ${
-                        item.priority === 'urgent'
-                          ? 'text-[#C6382B] dark:text-[#F87171]'
-                          : item.priority === 'high'
-                            ? 'text-[#D97706] dark:text-[#FBBF24]'
-                            : 'text-[#556070] dark:text-[#98A3B3]'
-                      }`}
-                    >
-                      · {item.priority}
-                    </span>
-                  </div>
-                  <p className="text-xs text-[#556070] dark:text-[#98A3B3]">
-                    {item.category} · Qty:{' '}
-                    <span className="font-mono">
-                      {item.requiredQuantity} {item.unit}
-                    </span>{' '}
-                    · Added by {item.addedByName} ({item.source}) · {formatDisplayDate(item.createdAt, dateFormat)}
-                  </p>
-                  {item.notes && <p className="text-xs text-[#556070] dark:text-[#98A3B3] italic">{item.notes}</p>}
-                </div>
+        <div className="space-y-3">
+          {/* Bulk Action Bar */}
+          {canManage && filtered.length > 0 && (
+            <div className="rounded-[22px] glass-panel px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+              <label className="inline-flex items-center gap-2.5 text-xs font-medium cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={filtered.length > 0 && filtered.every((item) => selectedIds.has(item.id))}
+                  onChange={toggleSelectAllVisible}
+                  className="h-4 w-4 rounded accent-[var(--hb-accent)] cursor-pointer"
+                />
+                <span>
+                  {selectedVisibleCount > 0
+                    ? `${selectedVisibleCount} selected`
+                    : `Select items (${filtered.length})`}
+                </span>
+              </label>
 
-                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                  {!isStaff && (
-                    <div className="text-right mr-1">
-                      <p className="font-mono text-sm font-semibold tabular-nums text-[#0E131B] dark:text-[#F4F6FA]">
-                        {item.status === 'purchased' && typeof item.actualPrice === 'number'
-                          ? formatCurrency(item.actualPrice, currency)
-                          : formatCurrency(item.estimatedPrice * item.requiredQuantity, currency)}
-                      </p>
-                      <p className="text-[11px] text-[#556070] dark:text-[#98A3B3]">
-                        {item.status === 'purchased' ? 'Actual paid' : 'Estimated'}
-                      </p>
-                    </div>
-                  )}
-
-                  {item.status === 'pending' && canManage && (
-                    <div className="flex flex-wrap items-center gap-1.5">
+              {selectedVisibleCount > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {selectedPendingItems.length > 0 && (
+                    <>
+                      <Button size="sm" onClick={openBulkCheckout} icon={<CheckCircle2 className="h-3.5 w-3.5" />}>
+                        Checkout Selected ({selectedPendingItems.length})
+                      </Button>
                       <Button
                         size="sm"
-                        onClick={() => openCheckout(item)}
-                        icon={<CheckCircle2 className="h-3.5 w-3.5" />}
+                        variant="outline"
+                        onClick={async () => {
+                          await bulkMoveShoppingPlace(
+                            selectedPendingItems.map((i) => i.id),
+                            'MARKET'
+                          );
+                          setSelectedIds(new Set());
+                        }}
                       >
-                        Mark Purchased
+                        Move to Market
                       </Button>
-                      <button
-                        type="button"
-                        onClick={() => moveShoppingItemPlace(item.id, otherPlace)}
-                        aria-label={`Move ${item.name} to ${otherPlace === 'MARKET' ? 'Market' : 'Supermarket'}`}
-                        title={`Move to ${otherPlace === 'MARKET' ? 'Market' : 'Supermarket'}`}
-                        className="min-h-[34px] px-2.5 rounded-full glass-subtle text-[11px] font-medium flex items-center gap-1 text-[#556070] dark:text-[#98A3B3] hover:text-[#0E131B] dark:hover:text-white cursor-pointer"
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={async () => {
+                          await bulkMoveShoppingPlace(
+                            selectedPendingItems.map((i) => i.id),
+                            'SUPERMARKET'
+                          );
+                          setSelectedIds(new Set());
+                        }}
                       >
-                        <ArrowLeftRight className="h-3 w-3" />
-                        {otherPlace === 'MARKET' ? 'Market' : 'Supermarket'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateShoppingItem({ ...item, status: 'unavailable' })}
-                        aria-label={`Mark ${item.name} unavailable`}
-                        title="Mark Unavailable"
-                        className="min-h-[34px] min-w-[34px] rounded-full glass-subtle flex items-center justify-center text-[#B45309] dark:text-[#FBBF24] hover:bg-amber-500/12 cursor-pointer transition-colors"
-                      >
-                        <XCircle className="h-4 w-4" />
-                      </button>
-                    </div>
+                        Move to Supermarket
+                      </Button>
+                    </>
                   )}
-
-                  {canManage && (
-                    <button
-                      type="button"
-                      onClick={() => removeShoppingItem(item.id)}
-                      aria-label={`Remove ${item.name}`}
-                      className="min-h-[34px] min-w-[34px] rounded-full flex items-center justify-center text-[#C6382B] dark:text-[#F87171] hover:bg-red-500/12 cursor-pointer transition-colors"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  )}
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={async () => {
+                      await bulkRemoveShoppingItems(
+                        filtered.filter((i) => selectedIds.has(i.id)).map((i) => i.id)
+                      );
+                      setSelectedIds(new Set());
+                    }}
+                    icon={<Trash2 className="h-3.5 w-3.5" />}
+                  >
+                    Remove Selected
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds(new Set())}
+                    aria-label="Clear selection"
+                    className="p-1.5 rounded-full text-[#556070] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
                 </div>
-              </div>
-            );
-          })}
+              )}
+            </div>
+          )}
+
+          <div className="rounded-[26px] glass-panel divide-y glass-divider">
+            {filtered.map((item) => {
+              const place: ShoppingPlace = item.shoppingPlace || 'SUPERMARKET';
+              const otherPlace: ShoppingPlace = place === 'MARKET' ? 'SUPERMARKET' : 'MARKET';
+              const isSelected = selectedIds.has(item.id);
+              return (
+                <div
+                  key={item.id}
+                  className={`p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
+                    isSelected
+                      ? 'bg-[var(--hb-accent-soft)]/50'
+                      : 'hover:bg-black/[0.015] dark:hover:bg-white/[0.02]'
+                  }`}
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    {canManage && (
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelect(item.id)}
+                        aria-label={`Select ${item.name}`}
+                        className="mt-1 h-4 w-4 rounded accent-[var(--hb-accent)] cursor-pointer shrink-0"
+                      />
+                    )}
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wider ${
+                            place === 'MARKET'
+                              ? 'bg-amber-500/15 text-[#9A5B13] dark:text-[#FCD34D]'
+                              : 'bg-emerald-500/15 text-[#15614B] dark:text-[#6EE7B7]'
+                          }`}
+                        >
+                          {place === 'MARKET' ? 'Market' : 'Supermarket'}
+                        </span>
+                        <span
+                          className={`font-display text-base font-semibold text-[#0E131B] dark:text-[#F4F6FA] ${
+                            item.status === 'purchased' ? 'line-through opacity-55' : ''
+                          }`}
+                        >
+                          {item.name}
+                        </span>
+                        {item.brand && (
+                          <span className="text-xs font-medium text-[var(--hb-accent)]">{item.brand}</span>
+                        )}
+                        <span
+                          className={`text-xs font-semibold capitalize ${
+                            item.priority === 'urgent'
+                              ? 'text-[#C6382B] dark:text-[#F87171]'
+                              : item.priority === 'high'
+                                ? 'text-[#D97706] dark:text-[#FBBF24]'
+                                : 'text-[#556070] dark:text-[#98A3B3]'
+                          }`}
+                        >
+                          · {item.priority}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-[#556070] dark:text-[#98A3B3]">
+                        <span>{item.category}</span>
+                        <span>·</span>
+                        {item.status === 'pending' && canManage ? (
+                          <span className="inline-flex items-center gap-1 rounded-full glass-subtle px-1.5 py-0.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateShoppingItem({
+                                  ...item,
+                                  requiredQuantity: Math.max(0.5, Number((item.requiredQuantity - 1).toFixed(2))),
+                                })
+                              }
+                              aria-label={`Decrease quantity of ${item.name}`}
+                              className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                            >
+                              <Minus className="h-3 w-3" />
+                            </button>
+                            <span className="font-mono font-semibold text-[#0E131B] dark:text-[#F4F6FA] px-1 tabular-nums">
+                              {item.requiredQuantity} {item.unit}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateShoppingItem({
+                                  ...item,
+                                  requiredQuantity: Number((item.requiredQuantity + 1).toFixed(2)),
+                                })
+                              }
+                              aria-label={`Increase quantity of ${item.name}`}
+                              className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                            >
+                              <Plus className="h-3 w-3" />
+                            </button>
+                          </span>
+                        ) : (
+                          <span className="font-mono tabular-nums">
+                            Qty: {item.requiredQuantity} {item.unit}
+                          </span>
+                        )}
+                        <span>
+                          · Added by {item.addedByName} ({item.source}) · {formatDisplayDate(item.createdAt, dateFormat)}
+                        </span>
+                      </div>
+                      {item.notes && <p className="text-xs text-[#556070] dark:text-[#98A3B3] italic">{item.notes}</p>}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    {!isStaff && (
+                      <div className="text-right mr-1">
+                        {editingPriceId === item.id ? (
+                          <form
+                            onSubmit={async (e) => {
+                              e.preventDefault();
+                              const unitVal = Math.max(0, Number(editingPriceValue) || 0);
+                              await updateShoppingItem({ ...item, estimatedPrice: unitVal });
+                              setEditingPriceId(null);
+                            }}
+                            className="flex items-center gap-1"
+                          >
+                            <input
+                              type="number"
+                              min="0"
+                              autoFocus
+                              aria-label={`Edit estimated unit price for ${item.name}`}
+                              value={editingPriceValue}
+                              onChange={(e) => setEditingPriceValue(e.target.value)}
+                              className="w-24 rounded-xl glass-input px-2 py-1 text-xs font-mono text-right"
+                            />
+                            <Button size="sm" type="submit">
+                              Save
+                            </Button>
+                          </form>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={item.status !== 'pending' || !canManage}
+                            onClick={() => {
+                              if (item.status !== 'pending' || !canManage) return;
+                              setEditingPriceId(item.id);
+                              setEditingPriceValue(String(item.estimatedPrice));
+                            }}
+                            title={item.status === 'pending' && canManage ? 'Click to edit estimated unit price' : undefined}
+                            className={`text-right ${
+                              item.status === 'pending' && canManage ? 'cursor-pointer hover:text-[var(--hb-accent)]' : ''
+                            }`}
+                          >
+                            <p className="font-mono text-sm font-semibold tabular-nums text-[#0E131B] dark:text-[#F4F6FA]">
+                              {item.status === 'purchased' && typeof item.actualPrice === 'number'
+                                ? formatCurrency(item.actualPrice, currency)
+                                : formatCurrency(item.estimatedPrice * item.requiredQuantity, currency)}
+                            </p>
+                            <p className="text-[11px] text-[#556070] dark:text-[#98A3B3]">
+                              {item.status === 'purchased'
+                                ? 'Actual paid'
+                                : `${formatCurrency(item.estimatedPrice, currency)} / ${item.unit}`}
+                            </p>
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {item.status === 'pending' && canManage && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          onClick={() => openCheckout(item)}
+                          icon={<CheckCircle2 className="h-3.5 w-3.5" />}
+                        >
+                          Mark Purchased
+                        </Button>
+                        <button
+                          type="button"
+                          onClick={() => moveShoppingItemPlace(item.id, otherPlace)}
+                          aria-label={`Move ${item.name} to ${otherPlace === 'MARKET' ? 'Market' : 'Supermarket'}`}
+                          title={`Move to ${otherPlace === 'MARKET' ? 'Market' : 'Supermarket'}`}
+                          className="min-h-[34px] px-2.5 rounded-full glass-subtle text-[11px] font-medium flex items-center gap-1 text-[#556070] dark:text-[#98A3B3] hover:text-[#0E131B] dark:hover:text-white cursor-pointer"
+                        >
+                          <ArrowLeftRight className="h-3 w-3" />
+                          {otherPlace === 'MARKET' ? 'Market' : 'Supermarket'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateShoppingItem({ ...item, status: 'unavailable' })}
+                          aria-label={`Mark ${item.name} unavailable`}
+                          title="Mark Unavailable"
+                          className="min-h-[34px] min-w-[34px] rounded-full glass-subtle flex items-center justify-center text-[#B45309] dark:text-[#FBBF24] hover:bg-amber-500/12 cursor-pointer transition-colors"
+                        >
+                          <XCircle className="h-4 w-4" />
+                        </button>
+                      </div>
+                    )}
+
+                    {canManage && (
+                      <button
+                        type="button"
+                        onClick={() => removeShoppingItem(item.id)}
+                        aria-label={`Remove ${item.name}`}
+                        className="min-h-[34px] min-w-[34px] rounded-full flex items-center justify-center text-[#C6382B] dark:text-[#F87171] hover:bg-red-500/12 cursor-pointer transition-colors"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -822,6 +1103,107 @@ export const ShoppingListView: React.FC = () => {
             </div>
           </form>
         )}
+      </Modal>
+
+      {/* Bulk Checkout Modal */}
+      <Modal
+        open={bulkCheckoutOpen}
+        onClose={() => setBulkCheckoutOpen(false)}
+        title={`Bulk Checkout (${selectedPendingItems.length} items)`}
+        subtitle="Marks all selected items purchased, restocks unified pantry inventory, and records linked ledger expenses."
+      >
+        <form onSubmit={handleBulkCheckoutSubmit} className="space-y-4">
+          <div className="rounded-2xl glass-subtle p-3.5 max-h-40 overflow-y-auto divide-y glass-divider text-xs">
+            {selectedPendingItems.map((item) => (
+              <div key={item.id} className="py-1.5 flex items-center justify-between gap-2">
+                <span className="font-medium text-[#0E131B] dark:text-[#F4F6FA] truncate">
+                  {item.name} ({item.requiredQuantity} {item.unit})
+                </span>
+                {!isStaff && (
+                  <span className="font-mono tabular-nums text-[#556070] dark:text-[#98A3B3]">
+                    {formatCurrency(Math.round(item.estimatedPrice * item.requiredQuantity), currency)}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="bulk-place" className="block text-xs font-medium mb-1">
+                Confirmed Place
+              </label>
+              <select
+                id="bulk-place"
+                value={bulkPlace}
+                onChange={(e) => setBulkPlace(e.target.value as 'KEEP' | ShoppingPlace)}
+                className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm"
+              >
+                <option value="KEEP">Keep each item’s assigned place</option>
+                <option value="MARKET">Traditional Market</option>
+                <option value="SUPERMARKET">Supermarket</option>
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="bulk-method" className="block text-xs font-medium mb-1">
+                Payment Method
+              </label>
+              <select
+                id="bulk-method"
+                value={bulkPaymentMethod}
+                onChange={(e) => setBulkPaymentMethod(e.target.value)}
+                className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm"
+              >
+                <option value="Bank Transfer">Bank Transfer</option>
+                <option value="Debit Card">Debit Card</option>
+                <option value="Cash">Cash</option>
+                <option value="POS">POS</option>
+                <option value="Mobile Wallet">Mobile Wallet</option>
+              </select>
+            </div>
+
+            {!isStaff && (
+              <div className="sm:col-span-2">
+                <label htmlFor="bulk-total" className="block text-xs font-medium mb-1">
+                  Combined Total Paid ({currency})
+                </label>
+                <input
+                  id="bulk-total"
+                  type="number"
+                  min="0"
+                  required
+                  value={bulkTotalPaid}
+                  onChange={(e) => setBulkTotalPaid(e.target.value)}
+                  className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm font-mono"
+                />
+              </div>
+            )}
+
+            <div className="sm:col-span-2">
+              <label htmlFor="bulk-notes" className="block text-xs font-medium mb-1">
+                Store / Receipt Note (Optional)
+              </label>
+              <input
+                id="bulk-notes"
+                type="text"
+                value={bulkNotes}
+                onChange={(e) => setBulkNotes(e.target.value)}
+                placeholder="e.g., Weekly Market & Supermarket trip"
+                className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="pt-2 flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setBulkCheckoutOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={bulkBusy}>
+              Checkout {selectedPendingItems.length} Items & Sync
+            </Button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

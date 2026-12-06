@@ -161,7 +161,7 @@ service cloud.firestore {
       return data.keys().hasAll(['name', 'group', 'createdBy', 'createdAt']) &&
         data.keys().hasOnly(['name', 'group', 'createdBy', 'createdAt']) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
-        !(data.name.lower() in ['market', 'supermarket', 'meat and poultry', 'meat & poultry']) &&
+        !(data.name.lower() in ['market', 'supermarket']) &&
         data.group in ['Food and Grocery', 'Drinks and Snacks', 'Household Products', 'Personal and Family Care'] &&
         data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
         data.createdAt is timestamp;
@@ -173,7 +173,7 @@ service cloud.firestore {
         isValidId(data.id) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
-        !(data.category.lower() in ['market', 'supermarket', 'meat and poultry']) &&
+        !(data.category.lower() in ['market', 'supermarket']) &&
         data.availablePlaces is list && data.availablePlaces.size() >= 1 && data.availablePlaces.size() <= 2 &&
         data.availablePlaces[0] in ['MARKET', 'SUPERMARKET'] &&
         (!('brand' in data) || (data.brand is string && data.brand.size() <= 100)) &&

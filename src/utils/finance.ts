@@ -17,6 +17,37 @@ export function formatCurrency(amount: number, currency: CurrencyCode = 'NGN'): 
   return safe < 0 ? `-${symbol}${absFormatted}` : `${symbol}${absFormatted}`;
 }
 
+export function formatPdfCurrency(amount: number, currency: CurrencyCode = 'NGN'): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  const absFormatted = Math.abs(safe).toLocaleString('en-US', {
+    minimumFractionDigits: safe % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
+  return safe < 0 ? `-${currency} ${absFormatted}` : `${currency} ${absFormatted}`;
+}
+
+export function getMonthEndIso(dateOrPrefix: string | Date = new Date()): string {
+  let year: number;
+  let month1: number;
+  if (dateOrPrefix instanceof Date) {
+    year = dateOrPrefix.getFullYear();
+    month1 = dateOrPrefix.getMonth() + 1;
+  } else {
+    const clean = dateOrPrefix.trim();
+    const match = /^(\d{4})-(\d{2})/.exec(clean);
+    if (match) {
+      year = Number(match[1]);
+      month1 = Number(match[2]);
+    } else {
+      const now = new Date();
+      year = now.getFullYear();
+      month1 = now.getMonth() + 1;
+    }
+  }
+  const lastDay = new Date(year, month1, 0).getDate();
+  return `${String(year).padStart(4, '0')}-${String(month1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+}
+
 export function formatDisplayDate(isoDate: string | undefined, format: DateFormatOption = 'DD/MM/YYYY'): string {
   if (!isoDate) return '—';
   const parsed = new Date(isoDate.length === 10 ? `${isoDate}T00:00:00` : isoDate);
@@ -545,4 +576,56 @@ export function computeProductPurchaseInsights(
             : ('SUPERMARKET' as const),
     }))
     .sort((a, b) => b.purchaseCount - a.purchaseCount || b.totalSpent - a.totalSpent);
+}
+
+export interface MonthOverMonthComparison {
+  currentMonthKey: string;
+  previousMonthKey: string;
+  currentMonthExpense: number;
+  previousMonthExpense: number;
+  deltaAmount: number;
+  deltaPct: number;
+  trend: 'up' | 'down' | 'flat';
+}
+
+export function computeMonthOverMonthComparison(
+  transactions: Transaction[],
+  referenceDate: Date = new Date()
+): MonthOverMonthComparison {
+  const currYear = referenceDate.getFullYear();
+  const currMonth0 = referenceDate.getMonth();
+  const prevDate = new Date(currYear, currMonth0 - 1, 1);
+
+  const currentMonthKey = `${currYear}-${String(currMonth0 + 1).padStart(2, '0')}`;
+  const previousMonthKey = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+
+  let currentMonthExpense = 0;
+  let previousMonthExpense = 0;
+
+  for (const tx of transactions) {
+    if (tx.type !== 'expense') continue;
+    const monthKey = (tx.date || '').slice(0, 7);
+    if (monthKey === currentMonthKey) currentMonthExpense += tx.amount;
+    else if (monthKey === previousMonthKey) previousMonthExpense += tx.amount;
+  }
+
+  const deltaAmount = currentMonthExpense - previousMonthExpense;
+  const deltaPct =
+    previousMonthExpense > 0
+      ? Math.round((deltaAmount / previousMonthExpense) * 100)
+      : currentMonthExpense > 0
+        ? 100
+        : 0;
+  const trend: MonthOverMonthComparison['trend'] =
+    deltaAmount > 0 ? 'up' : deltaAmount < 0 ? 'down' : 'flat';
+
+  return {
+    currentMonthKey,
+    previousMonthKey,
+    currentMonthExpense,
+    previousMonthExpense,
+    deltaAmount,
+    deltaPct,
+    trend,
+  };
 }

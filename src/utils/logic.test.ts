@@ -350,7 +350,7 @@ test('family member deduplication, invite linking, and removal permissions behav
   assert.equal(Object.keys(sanitizedStaff).length, 7);
 });
 
-test('Level 1 Shopping Places and Level 2 Product Categories remain strictly separated and Meat & Poultry is excluded', async () => {
+test('Level 1 Shopping Places and Level 2 Product Categories remain strictly separated and include Nigerian protein categories', async () => {
   const { DEFAULT_PRODUCT_CATEGORIES, SHOPPING_PLACES } = await import('../types/homebase');
   const { DEFAULT_CATALOGUE_PRODUCTS } = await import('../data/productCatalogue');
   const { validateNewCategoryName, mergeProductCategories } = await import('./catalogue');
@@ -362,19 +362,28 @@ test('Level 1 Shopping Places and Level 2 Product Categories remain strictly sep
 
   // Market & Supermarket must never exist in Level 2 categories
   assert.equal(
-    DEFAULT_PRODUCT_CATEGORIES.some((c) => ['market', 'supermarket', 'meat and poultry'].includes(c.name.toLowerCase())),
+    DEFAULT_PRODUCT_CATEGORIES.some((c) => ['market', 'supermarket'].includes(c.name.toLowerCase())),
     false
+  );
+  // Expanded Nigerian protein & staple categories must exist
+  assert.equal(
+    DEFAULT_PRODUCT_CATEGORIES.some((c) => c.name === 'Meat and poultry'),
+    true
   );
   assert.equal(
-    DEFAULT_CATALOGUE_PRODUCTS.some((p) => p.category.toLowerCase().includes('meat')),
-    false
+    DEFAULT_CATALOGUE_PRODUCTS.some((p) => p.category === 'Meat and poultry'),
+    true
+  );
+  assert.equal(
+    DEFAULT_CATALOGUE_PRODUCTS.some((p) => p.category === 'Swallows'),
+    true
   );
 
-  // Admin category validation blocks duplicates, Level 1 place names, and Meat & Poultry
+  // Admin category validation blocks duplicates and Level 1 place names
   const merged = mergeProductCategories([]);
   assert.equal(validateNewCategoryName('Market', merged).valid, false);
   assert.equal(validateNewCategoryName('supermarket', merged).valid, false);
-  assert.equal(validateNewCategoryName('Meat and Poultry', merged).valid, false);
+  assert.equal(validateNewCategoryName('Meat and poultry', merged).valid, false); // already exists
   assert.equal(validateNewCategoryName('Vegetables', merged).valid, false);
   assert.equal(validateNewCategoryName('Organic Pantry', merged).valid, true);
 });
@@ -642,6 +651,145 @@ Paid by Debit Card`,
   assert.equal(creditSlip.detectedTransactions[0].amount, 450000);
   assert.equal(creditSlip.detectedTransactions[0].category, 'Salary & Wages');
 });
+
+test('unit conversion and consumption deduction handle kg/g, L/ml, incompatible units, and zero clamping', async () => {
+  const { normalizeUnitString, areUnitsConvertible, convertQuantity, computeConsumptionDeduction } = await import('./units');
+
+  assert.equal(normalizeUnitString('grams'), 'g');
+  assert.equal(normalizeUnitString('litres'), 'L');
+  assert.equal(areUnitsConvertible('kg', 'g'), true);
+  assert.equal(areUnitsConvertible('L', 'ml'), true);
+  assert.equal(areUnitsConvertible('kg', 'L'), false);
+
+  assert.equal(convertQuantity(500, 'g', 'kg'), 0.5);
+  assert.equal(convertQuantity(1.5, 'L', 'ml'), 1500);
+  assert.equal(convertQuantity(2, 'bottles', 'kg'), null);
+
+  const dec1 = computeConsumptionDeduction({
+    currentQuantity: 2,
+    currentUnit: 'kg',
+    consumedQuantity: 500,
+    consumedUnit: 'g',
+  });
+  assert.equal(dec1.success, true);
+  assert.equal(dec1.convertedConsumedInStockUnit, 0.5);
+  assert.equal(dec1.remainingQuantity, 1.5);
+
+  const decClamped = computeConsumptionDeduction({
+    currentQuantity: 1,
+    currentUnit: 'L',
+    consumedQuantity: 1500,
+    consumedUnit: 'ml',
+  });
+  assert.equal(decClamped.success, true);
+  assert.equal(decClamped.remainingQuantity, 0);
+
+  const decIncompatible = computeConsumptionDeduction({
+    currentQuantity: 4,
+    currentUnit: 'tins',
+    consumedQuantity: 100,
+    consumedUnit: 'g',
+  });
+  assert.equal(decIncompatible.success, false);
+  assert.equal(decIncompatible.remainingQuantity, 4);
+});
+
+test('exact month-end budget dates, ASCII PDF currency formatting, month-over-month analytics, and insights work accurately', async () => {
+  const { getMonthEndIso, formatPdfCurrency, computeMonthOverMonthComparison } = await import('./finance');
+
+  // Exact leap & non-leap month ends
+  assert.equal(getMonthEndIso('2026-02-10'), '2026-02-28');
+  assert.equal(getMonthEndIso('2024-02-10'), '2024-02-29');
+  assert.equal(getMonthEndIso('2026-04-01'), '2026-04-30');
+  assert.equal(getMonthEndIso('2026-12-01'), '2026-12-31');
+
+  // Budget period includes the 31st day when using getMonthEndIso
+  const decBudget: Budget = {
+    id: 'b-dec',
+    name: 'December Groceries',
+    amount: 100000,
+    period: 'monthly',
+    category: 'Groceries',
+    startDate: '2026-12-01',
+    endDate: getMonthEndIso('2026-12-01'),
+    alertThresholds: [50, 75, 90, 100],
+    createdBy: 'u1',
+  };
+  const lateTx: Transaction = {
+    id: 't-late',
+    title: 'New Year Eve Provisions',
+    amount: 25000,
+    type: 'expense',
+    category: 'Groceries',
+    date: '2026-12-31',
+    paymentMethod: 'Debit Card',
+    recordedBy: 'u1',
+    recordedByName: 'Ada',
+  };
+  assert.equal(computeBudgetProgress(decBudget, [lateTx]).spent, 25000);
+
+  // ASCII-safe PDF currency formatting
+  assert.equal(formatPdfCurrency(54500, 'NGN'), 'NGN 54,500');
+  assert.equal(formatPdfCurrency(-120.5, 'USD'), '-USD 120.50');
+
+  // Month-over-month spending comparison & smart insights
+  const now = new Date();
+  const currMonthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const prevDate = new Date(now.getFullYear(), now.getMonth() - 1, 15);
+  const prevMonthPrefix = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+
+  const momTxs: Transaction[] = [
+    {
+      id: 'm-prev',
+      title: 'Last Month Food',
+      amount: 100000,
+      type: 'expense',
+      category: 'Groceries',
+      date: `${prevMonthPrefix}-10`,
+      paymentMethod: 'Card',
+      recordedBy: 'u1',
+      recordedByName: 'Ada',
+    },
+    {
+      id: 'm-curr',
+      title: 'This Month Food',
+      amount: 125000,
+      type: 'expense',
+      category: 'Groceries',
+      date: `${currMonthPrefix}-05`,
+      paymentMethod: 'Card',
+      recordedBy: 'u1',
+      recordedByName: 'Ada',
+    },
+  ];
+  const mom = computeMonthOverMonthComparison(momTxs, now);
+  assert.equal(mom.trend, 'up');
+  assert.equal(mom.deltaPct, 25);
+
+  const adminInsights = generateSmartInsights({
+    inventory: [],
+    shoppingList: [],
+    budgets: [],
+    transactions: momTxs,
+    recurringPayments: [],
+    savingsGoals: [
+      {
+        id: 'sg1',
+        name: 'Solar Inverter',
+        targetAmount: 200000,
+        currentAmount: 160000,
+        targetDate: '2027-06-30',
+        contributions: [],
+        createdBy: 'u1',
+      },
+    ],
+    currency: 'NGN',
+    isStaff: false,
+  });
+  assert.ok(adminInsights.some((i) => i.id === 'mom-spending'));
+  assert.ok(adminInsights.some((i) => i.actionView === 'savings'));
+});
+
 
 
 

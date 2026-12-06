@@ -25,6 +25,7 @@ export const SavingsView: React.FC = () => {
   const [moveType, setMoveType] = useState<'deposit' | 'withdrawal'>('deposit');
   const [moveAmount, setMoveAmount] = useState('');
   const [moveNote, setMoveNote] = useState('');
+  const [moveError, setMoveError] = useState('');
 
   const openCreate = () => {
     setEditingGoal(null);
@@ -66,7 +67,17 @@ export const SavingsView: React.FC = () => {
     e.preventDefault();
     if (!moveGoal) return;
     const amt = Number(moveAmount);
-    if (!Number.isFinite(amt) || amt <= 0) return;
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setMoveError('Enter a valid amount greater than zero.');
+      return;
+    }
+    if (moveType === 'withdrawal' && amt > moveGoal.currentAmount) {
+      setMoveError(
+        `Cannot withdraw more than the available ${formatCurrency(moveGoal.currentAmount, currency)} balance.`
+      );
+      return;
+    }
+    setMoveError('');
     await recordSavingsMovement(moveGoal.id, amt, moveType, moveNote.trim() || undefined);
     setMoveGoal(null);
     setMoveAmount('');
@@ -171,6 +182,8 @@ export const SavingsView: React.FC = () => {
                       onClick={() => {
                         setMoveGoal(goal);
                         setMoveType('deposit');
+                        setMoveAmount('');
+                        setMoveError('');
                       }}
                       icon={<ArrowDownLeft className="h-3.5 w-3.5" />}
                     >
@@ -179,9 +192,12 @@ export const SavingsView: React.FC = () => {
                     <Button
                       size="sm"
                       variant="outline"
+                      disabled={goal.currentAmount <= 0}
                       onClick={() => {
                         setMoveGoal(goal);
                         setMoveType('withdrawal');
+                        setMoveAmount('');
+                        setMoveError('');
                       }}
                       icon={<ArrowUpRight className="h-3.5 w-3.5" />}
                     >
@@ -313,7 +329,10 @@ export const SavingsView: React.FC = () => {
       {/* Contribution / Withdrawal Modal */}
       <Modal
         open={Boolean(moveGoal)}
-        onClose={() => setMoveGoal(null)}
+        onClose={() => {
+          setMoveGoal(null);
+          setMoveError('');
+        }}
         title={
           moveGoal
             ? `${moveType === 'deposit' ? 'Add Contribution to' : 'Withdraw from'} ${moveGoal.name}`
@@ -321,20 +340,49 @@ export const SavingsView: React.FC = () => {
         }
       >
         <form onSubmit={handleMovement} className="space-y-4">
+          {moveGoal && (
+            <div className="rounded-2xl glass-subtle px-3.5 py-2.5 flex items-center justify-between text-xs">
+              <span className="text-[#556070] dark:text-[#98A3B3]">Available Goal Balance</span>
+              <span className="font-mono font-semibold tabular-nums text-[var(--hb-accent)]">
+                {formatCurrency(moveGoal.currentAmount, currency)}
+              </span>
+            </div>
+          )}
           <div>
-            <label htmlFor="move-amt" className="block text-xs font-medium mb-1">
-              Amount ({currency})
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label htmlFor="move-amt" className="block text-xs font-medium">
+                Amount ({currency})
+              </label>
+              {moveType === 'withdrawal' && moveGoal && moveGoal.currentAmount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoveAmount(String(moveGoal.currentAmount));
+                    setMoveError('');
+                  }}
+                  className="text-[11px] font-semibold text-[var(--hb-accent)] hover:underline cursor-pointer"
+                >
+                  Use Max ({formatCurrency(moveGoal.currentAmount, currency)})
+                </button>
+              )}
+            </div>
             <input
               id="move-amt"
               type="number"
               min="1"
+              max={moveType === 'withdrawal' && moveGoal ? moveGoal.currentAmount : undefined}
               required
               value={moveAmount}
-              onChange={(e) => setMoveAmount(e.target.value)}
+              onChange={(e) => {
+                setMoveAmount(e.target.value);
+                setMoveError('');
+              }}
               className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm font-mono"
             />
           </div>
+          {moveError && (
+            <p className="text-xs font-medium text-[#C6382B] dark:text-[#FCA5A5]">{moveError}</p>
+          )}
           <div>
             <label htmlFor="move-note" className="block text-xs font-medium mb-1">
               Note (Optional)
@@ -349,7 +397,13 @@ export const SavingsView: React.FC = () => {
             />
           </div>
           <div className="pt-2 flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setMoveGoal(null)}>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setMoveGoal(null);
+                setMoveError('');
+              }}
+            >
               Cancel
             </Button>
             <Button type="submit" variant={moveType === 'withdrawal' ? 'danger' : 'primary'}>

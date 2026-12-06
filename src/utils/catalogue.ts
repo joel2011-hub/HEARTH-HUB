@@ -34,8 +34,6 @@ export function mergeProductCategories(customCategories: CustomCategoryRecord[] 
   for (const custom of customCategories) {
     const key = normalizeProductToken(custom.name);
     if (!key || seen.has(key)) continue;
-    // Enforce Part 1 constraint: never auto-create a Meat and Poultry category
-    if (key === 'meat and poultry' || key === 'meat poultry') continue;
     seen.add(key);
     merged.push({
       name: custom.name.trim(),
@@ -60,12 +58,6 @@ export function validateNewCategoryName(
     return {
       valid: false,
       error: 'Market and Supermarket are Shopping Places (Level 1), not Product Categories.',
-    };
-  }
-  if (normalized === 'meat and poultry' || normalized === 'meat poultry') {
-    return {
-      valid: false,
-      error: 'Meat and Poultry is excluded by household catalogue policy.',
     };
   }
   const dup = existingCategories.find((c) => normalizeProductToken(c.name) === normalized);

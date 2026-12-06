@@ -89,8 +89,34 @@ export const NotificationsView: React.FC = () => {
 
   const uid = currentMember?.uid || '';
 
+  const matchesPreferences = (n: HouseholdNotification): boolean => {
+    if (n.type === 'low_stock') return prefs.lowStock;
+    if (n.type === 'expiry') return prefs.expiry;
+    if (n.type === 'missing') return prefs.shopping;
+    if (n.type === 'budget') return prefs.budgetAlerts;
+    if (n.type === 'recurring') return prefs.recurringReminders;
+    return true;
+  };
+
+  const resetPrefs = () => {
+    setPrefs(DEFAULT_PREFS);
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(DEFAULT_PREFS));
+    } catch {
+      // ignore
+    }
+    pushToast('All alert preferences restored.', 'info');
+  };
+
+  const prefEnabledNotifications = useMemo(
+    () => notifications.filter((n) => matchesPreferences(n)),
+    [notifications, prefs]
+  );
+
+  const hiddenByPrefsCount = notifications.length - prefEnabledNotifications.length;
+
   const filteredNotifications = useMemo(() => {
-    return notifications
+    return prefEnabledNotifications
       .filter((n) => {
         if (filter === 'unread') return !n.readBy.includes(uid);
         if (filter === 'kitchen') {
@@ -103,11 +129,11 @@ export const NotificationsView: React.FC = () => {
         return true;
       })
       .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-  }, [notifications, filter, uid, isStaff]);
+  }, [prefEnabledNotifications, filter, uid, isStaff]);
 
   const unreadList = useMemo(
-    () => notifications.filter((n) => !n.readBy.includes(uid)),
-    [notifications, uid]
+    () => prefEnabledNotifications.filter((n) => !n.readBy.includes(uid)),
+    [prefEnabledNotifications, uid]
   );
 
   const handleMarkAllRead = async () => {
@@ -257,13 +283,25 @@ export const NotificationsView: React.FC = () => {
       )}
 
       {/* Filter Segmented Strip */}
-      <div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <SegmentedControl
           layoutId="notif-filter"
           value={filter}
           onChange={setFilter}
           options={filterOptions}
         />
+        {hiddenByPrefsCount > 0 && (
+          <div className="rounded-2xl glass-subtle px-3.5 py-2 text-xs flex items-center gap-3 text-[#556070] dark:text-[#98A3B3]">
+            <span>{hiddenByPrefsCount} alert(s) muted by your preferences</span>
+            <button
+              type="button"
+              onClick={resetPrefs}
+              className="font-semibold text-[var(--hb-accent)] hover:underline cursor-pointer"
+            >
+              Show All
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Notification Feed */}

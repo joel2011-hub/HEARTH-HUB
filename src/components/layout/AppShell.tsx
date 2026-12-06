@@ -18,7 +18,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useHomeBase } from '../../context/HomeBaseContext';
 import type { NavSection } from '../../types/homebase';
 import { GlobalSearchModal } from '../modals/GlobalSearchModal';
@@ -68,8 +68,16 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const prefersReducedMotion = useReducedMotion();
   const visibleNavItems = NAV_ITEMS.filter((item) => (!isStaff ? true : item.staffAllowed));
-  const currentNav = visibleNavItems.find((n) => n.id === activeView) || visibleNavItems[0];
+  const matchedNav = visibleNavItems.find((n) => n.id === activeView);
+  const currentNav = matchedNav || visibleNavItems[0];
+
+  useEffect(() => {
+    if (isStaff && !matchedNav) {
+      setActiveView('overview');
+    }
+  }, [isStaff, matchedNav, setActiveView]);
 
   const unreadCount = currentMember
     ? notifications.filter((n) => !n.readBy.includes(currentMember.uid)).length
@@ -348,10 +356,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           <AnimatePresence mode="wait">
             <motion.div
               key={activeView}
-              initial={{ opacity: 0, y: 8, scale: 0.995 }}
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 6, scale: 0.996 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -6, scale: 0.995 }}
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              exit={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: -4, scale: 0.996 }}
+              transition={{ duration: prefersReducedMotion ? 0 : 0.12, ease: [0.16, 1, 0.3, 1] }}
             >
               {children}
             </motion.div>

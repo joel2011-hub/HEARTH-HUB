@@ -11,6 +11,7 @@ import {
   computeShoppingPlaceAnalytics,
   formatCurrency,
   formatDisplayDate,
+  formatPdfCurrency,
 } from '../../utils/finance';
 import { CashflowTrendChart, CategoryDonutChart } from '../charts/FinanceCharts';
 import { Button } from '../ui/Button';
@@ -109,13 +110,13 @@ export const ReportsView: React.FC = () => {
   const exportPDF = () => {
     const doc = new jsPDF();
     doc.setFontSize(18);
-    doc.text(`${household?.name || 'HomeBase'} — Financial Report`, 14, 20);
+    doc.text(`${household?.name || 'HomeBase'} - Financial Report`, 14, 20);
     doc.setFontSize(11);
-    doc.text(`Range: ${preset.toUpperCase()} · Currency: ${currency}`, 14, 28);
-    doc.text(`Total Income: ${formatCurrency(totalIncome, currency)}`, 14, 38);
-    doc.text(`Total Expenses: ${formatCurrency(totalExpense, currency)}`, 14, 45);
+    doc.text(`Range: ${preset.toUpperCase()} | Currency: ${currency}`, 14, 28);
+    doc.text(`Total Income: ${formatPdfCurrency(totalIncome, currency)}`, 14, 38);
+    doc.text(`Total Expenses: ${formatPdfCurrency(totalExpense, currency)}`, 14, 45);
     doc.text(
-      `Market Spend: ${formatCurrency(placeAnalytics.marketSpend, currency)} (${placeAnalytics.marketSharePct}%) | Supermarket: ${formatCurrency(placeAnalytics.supermarketSpend, currency)} (${placeAnalytics.supermarketSharePct}%)`,
+      `Market Spend: ${formatPdfCurrency(placeAnalytics.marketSpend, currency)} (${placeAnalytics.marketSharePct}%) | Supermarket: ${formatPdfCurrency(placeAnalytics.supermarketSpend, currency)} (${placeAnalytics.supermarketSharePct}%)`,
       14,
       52
     );
@@ -125,7 +126,7 @@ export const ReportsView: React.FC = () => {
     doc.setFontSize(9);
     let y = 73;
     for (const tx of filteredTx.slice(0, 28)) {
-      const line = `${tx.date.slice(0, 10)} | ${tx.type.toUpperCase()} | ${tx.shoppingPlace || tx.category} | ${tx.title.slice(0, 26)} | ${formatCurrency(tx.amount, currency)}`;
+      const line = `${tx.date.slice(0, 10)} | ${tx.type.toUpperCase()} | ${tx.shoppingPlace || tx.category} | ${tx.title.slice(0, 26)} | ${formatPdfCurrency(tx.amount, currency)}`;
       doc.text(line, 14, y);
       y += 6;
       if (y > 280) break;
@@ -234,8 +235,8 @@ export const ReportsView: React.FC = () => {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="rounded-2xl glass-subtle p-4 space-y-1">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t glass-divider divide-y sm:divide-y-0 sm:divide-x glass-divider">
+          <div className="pt-2 sm:pt-0 sm:pr-4 space-y-1">
             <p className="text-xs font-semibold text-[#9A5B13] dark:text-[#FCD34D]">Traditional Market</p>
             <p className="font-mono text-xl font-bold tabular-nums">
               {formatCurrency(placeAnalytics.marketSpend, currency)}
@@ -245,7 +246,7 @@ export const ReportsView: React.FC = () => {
             </p>
           </div>
 
-          <div className="rounded-2xl glass-subtle p-4 space-y-1">
+          <div className="pt-3 sm:pt-0 sm:px-4 space-y-1">
             <p className="text-xs font-semibold text-[#15614B] dark:text-[#6EE7B7]">Supermarket</p>
             <p className="font-mono text-xl font-bold tabular-nums">
               {formatCurrency(placeAnalytics.supermarketSpend, currency)}
@@ -255,7 +256,7 @@ export const ReportsView: React.FC = () => {
             </p>
           </div>
 
-          <div className="rounded-2xl glass-subtle p-4 space-y-1">
+          <div className="pt-3 sm:pt-0 sm:pl-4 space-y-1">
             <p className="text-xs font-semibold text-[#556070] dark:text-[#98A3B3]">Utilities & Other Bills</p>
             <p className="font-mono text-xl font-bold tabular-nums">
               {formatCurrency(placeAnalytics.otherSpend, currency)}

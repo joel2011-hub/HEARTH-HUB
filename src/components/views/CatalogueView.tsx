@@ -15,11 +15,13 @@ import {
 } from 'lucide-react';
 import { useHomeBase } from '../../context/HomeBaseContext';
 import {
+  DEFAULT_PRODUCT_CATEGORIES,
   MEASUREMENT_UNITS,
   PRODUCT_CATEGORY_GROUPS,
   type CatalogProduct,
   type ProductCategoryGroup,
   type ShoppingPlace,
+  type ShoppingPriority,
 } from '../../types/homebase';
 import {
   findPotentialDuplicateProducts,
@@ -66,6 +68,17 @@ export const CatalogueView: React.FC = () => {
 
   // Quick Add Place Picker Modal (for dual-place products when placeFilter === 'ALL')
   const [placePickProduct, setPlacePickProduct] = useState<CatalogProduct | null>(null);
+
+  // Customizable Add-to-Shopping-List Modal
+  const [customAddProduct, setCustomAddProduct] = useState<CatalogProduct | null>(null);
+  const [customPlace, setCustomPlace] = useState<ShoppingPlace>('MARKET');
+  const [customQty, setCustomQty] = useState('1');
+  const [customUnit, setCustomUnit] = useState('pieces');
+  const [customPrice, setCustomPrice] = useState('2500');
+  const [customPriority, setCustomPriority] = useState<ShoppingPriority>('normal');
+  const [customBrand, setCustomBrand] = useState('');
+  const [customNotes, setCustomNotes] = useState('');
+  const [customAdding, setCustomAdding] = useState(false);
 
   // Add / Edit Product Modal
   const [productModalOpen, setProductModalOpen] = useState(false);
@@ -243,6 +256,45 @@ export const CatalogueView: React.FC = () => {
     setPlacePickProduct(null);
   };
 
+  const openCustomAddModal = (prod: CatalogProduct) => {
+    const preferred =
+      placeFilter !== 'ALL' && prod.availablePlaces.includes(placeFilter)
+        ? placeFilter
+        : prod.availablePlaces[0] || 'MARKET';
+    setCustomAddProduct(prod);
+    setCustomPlace(preferred);
+    setCustomQty('1');
+    setCustomUnit(prod.defaultUnit || 'pieces');
+    setCustomPrice(String(prod.estimatedPrice || 2000));
+    setCustomPriority('normal');
+    setCustomBrand(prod.brand || '');
+    setCustomNotes('');
+  };
+
+  const handleCustomAddSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customAddProduct) return;
+    setCustomAdding(true);
+    try {
+      await addShoppingItem({
+        productId: customAddProduct.id,
+        name: customAddProduct.name,
+        brand: customBrand.trim() || customAddProduct.brand,
+        category: customAddProduct.category,
+        shoppingPlace: customPlace,
+        requiredQuantity: Math.max(0.5, Number(customQty) || 1),
+        unit: customUnit || customAddProduct.defaultUnit || 'pieces',
+        estimatedPrice: Math.max(0, Number(customPrice) || 0),
+        priority: customPriority,
+        source: 'catalogue',
+        notes: customNotes.trim() || undefined,
+      });
+      setCustomAddProduct(null);
+    } finally {
+      setCustomAdding(false);
+    }
+  };
+
   const handleAddCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!catValidation.valid) return;
@@ -313,9 +365,9 @@ export const CatalogueView: React.FC = () => {
               </span>
             </div>
           </div>
-          <div className="p-5 flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-1">
-              <p className="text-xs text-[#556070] dark:text-[#98A3B3] leading-relaxed max-w-sm">
+          <div className="p-5 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="space-y-1 min-w-0 flex-1">
+              <p className="text-xs text-[#556070] dark:text-[#98A3B3] leading-relaxed">
                 Local foodstuff sellers, fresh tubers, vegetables, palm oil, grains & traditional spices.
               </p>
               <div className="flex flex-wrap items-center gap-4 pt-1 text-xs">
@@ -334,6 +386,7 @@ export const CatalogueView: React.FC = () => {
             </div>
             <Button
               size="sm"
+              className="shrink-0 self-start sm:self-end"
               variant={placeFilter === 'MARKET' ? 'primary' : 'outline'}
               onClick={() => setPlaceFilter(placeFilter === 'MARKET' ? 'ALL' : 'MARKET')}
             >
@@ -365,9 +418,9 @@ export const CatalogueView: React.FC = () => {
               </span>
             </div>
           </div>
-          <div className="p-5 flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-1">
-              <p className="text-xs text-[#556070] dark:text-[#98A3B3] leading-relaxed max-w-sm">
+          <div className="p-5 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="space-y-1 min-w-0 flex-1">
+              <p className="text-xs text-[#556070] dark:text-[#98A3B3] leading-relaxed">
                 Packaged staples, dairy, beverages, toiletries, cleaning & laundry brands from retail stores.
               </p>
               <div className="flex flex-wrap items-center gap-4 pt-1 text-xs">
@@ -386,6 +439,7 @@ export const CatalogueView: React.FC = () => {
             </div>
             <Button
               size="sm"
+              className="shrink-0 self-start sm:self-end"
               variant={placeFilter === 'SUPERMARKET' ? 'primary' : 'outline'}
               onClick={() => setPlaceFilter(placeFilter === 'SUPERMARKET' ? 'ALL' : 'SUPERMARKET')}
             >
@@ -577,19 +631,30 @@ export const CatalogueView: React.FC = () => {
 
                 <div className="px-4 py-3 border-t glass-divider flex items-center justify-between gap-2 bg-black/[0.015] dark:bg-white/[0.02]">
                   {canManageShopping ? (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      className="w-full"
-                      onClick={() => handleQuickAddToList(prod)}
-                      icon={<ShoppingBag className="h-3.5 w-3.5" />}
-                    >
-                      {placeFilter !== 'ALL' && prod.availablePlaces.includes(placeFilter)
-                        ? `Add to ${placeFilter === 'MARKET' ? 'Market' : 'Supermarket'} List`
-                        : prod.availablePlaces.length === 1
-                          ? `Add to ${prod.availablePlaces[0] === 'MARKET' ? 'Market' : 'Supermarket'} List`
-                          : 'Add to Shopping List'}
-                    </Button>
+                    <>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="flex-1"
+                        onClick={() => handleQuickAddToList(prod)}
+                        icon={<ShoppingBag className="h-3.5 w-3.5" />}
+                      >
+                        {placeFilter !== 'ALL' && prod.availablePlaces.includes(placeFilter)
+                          ? `Add to ${placeFilter === 'MARKET' ? 'Market' : 'Supermarket'}`
+                          : prod.availablePlaces.length === 1
+                            ? `Add to ${prod.availablePlaces[0] === 'MARKET' ? 'Market' : 'Supermarket'}`
+                            : 'Quick Add'}
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => openCustomAddModal(prod)}
+                        aria-label={`Customize quantity and place for ${prod.name}`}
+                        title="Customize quantity, unit & price"
+                        className="min-h-[34px] min-w-[34px] rounded-full glass-subtle flex items-center justify-center text-[#556070] dark:text-[#98A3B3] hover:text-[#0E131B] dark:hover:text-white cursor-pointer shrink-0 transition-colors"
+                      >
+                        <SlidersHorizontal className="h-3.5 w-3.5" />
+                      </button>
+                    </>
                   ) : (
                     <span className="text-[11px] text-[#556070] dark:text-[#98A3B3] mx-auto">
                       Unit: {prod.defaultUnit}
@@ -868,7 +933,7 @@ export const CatalogueView: React.FC = () => {
             </p>
             {customCategories.length === 0 ? (
               <p className="text-xs text-[#556070] dark:text-[#98A3B3]">
-                No custom categories added yet. All 33 standard household categories are active.
+                No custom categories added yet. All {DEFAULT_PRODUCT_CATEGORIES.length} standard household categories are active.
               </p>
             ) : (
               <div className="divide-y glass-divider rounded-2xl glass-subtle px-3.5">
@@ -892,6 +957,137 @@ export const CatalogueView: React.FC = () => {
             )}
           </div>
         </div>
+      </Modal>
+
+      {/* Customizable Add-to-Shopping-List Modal */}
+      <Modal
+        open={Boolean(customAddProduct)}
+        onClose={() => setCustomAddProduct(null)}
+        title={customAddProduct ? `Add ${customAddProduct.name} to List` : 'Customize Shopping Item'}
+        subtitle="Specify exact quantity, unit, shopping place, and priority before queuing."
+      >
+        {customAddProduct && (
+          <form onSubmit={handleCustomAddSubmit} className="space-y-4">
+            <div>
+              <span className="block text-xs font-medium mb-1.5">Shopping Place (Level 1)</span>
+              <div className="grid grid-cols-2 gap-2.5">
+                {(['MARKET', 'SUPERMARKET'] as ShoppingPlace[]).map((pl) => (
+                  <button
+                    key={pl}
+                    type="button"
+                    onClick={() => setCustomPlace(pl)}
+                    className={`px-3.5 py-2 rounded-2xl border text-xs font-semibold cursor-pointer transition-colors ${
+                      customPlace === pl
+                        ? 'bg-[var(--hb-accent)] text-white border-[var(--hb-accent)]'
+                        : 'glass-subtle border-transparent text-[#556070] dark:text-[#98A3B3]'
+                    }`}
+                  >
+                    {pl === 'MARKET' ? 'Traditional Market' : 'Supermarket'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="cust-add-qty" className="block text-xs font-medium mb-1">
+                  Quantity
+                </label>
+                <input
+                  id="cust-add-qty"
+                  type="number"
+                  step="0.5"
+                  min="0.5"
+                  required
+                  value={customQty}
+                  onChange={(e) => setCustomQty(e.target.value)}
+                  className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label htmlFor="cust-add-unit" className="block text-xs font-medium mb-1">
+                  Unit
+                </label>
+                <select
+                  id="cust-add-unit"
+                  value={MEASUREMENT_UNITS.includes(customUnit as (typeof MEASUREMENT_UNITS)[number]) ? customUnit : 'pieces'}
+                  onChange={(e) => setCustomUnit(e.target.value)}
+                  className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm"
+                >
+                  {MEASUREMENT_UNITS.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {!isStaff && (
+                <div>
+                  <label htmlFor="cust-add-price" className="block text-xs font-medium mb-1">
+                    Est. Unit Price ({currency})
+                  </label>
+                  <input
+                    id="cust-add-price"
+                    type="number"
+                    min="0"
+                    value={customPrice}
+                    onChange={(e) => setCustomPrice(e.target.value)}
+                    className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm font-mono"
+                  />
+                </div>
+              )}
+              <div>
+                <label htmlFor="cust-add-prio" className="block text-xs font-medium mb-1">
+                  Priority
+                </label>
+                <select
+                  id="cust-add-prio"
+                  value={customPriority}
+                  onChange={(e) => setCustomPriority(e.target.value as ShoppingPriority)}
+                  className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm"
+                >
+                  <option value="urgent">Urgent</option>
+                  <option value="high">High</option>
+                  <option value="normal">Normal</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="cust-add-brand" className="block text-xs font-medium mb-1">
+                  Preferred Brand
+                </label>
+                <input
+                  id="cust-add-brand"
+                  type="text"
+                  value={customBrand}
+                  onChange={(e) => setCustomBrand(e.target.value)}
+                  className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="cust-add-notes" className="block text-xs font-medium mb-1">
+                  Notes
+                </label>
+                <input
+                  id="cust-add-notes"
+                  type="text"
+                  value={customNotes}
+                  onChange={(e) => setCustomNotes(e.target.value)}
+                  placeholder="Pack size or vendor tip"
+                  className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setCustomAddProduct(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" loading={customAdding}>
+                Add to Shopping List
+              </Button>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   );

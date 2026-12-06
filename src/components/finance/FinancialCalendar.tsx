@@ -256,14 +256,14 @@ export const FinancialCalendar: React.FC<FinancialCalendarProps> = ({
 
         {selectedCell && (
           <>
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="rounded-2xl glass-subtle p-3">
+            <div className="grid grid-cols-2 divide-x glass-divider border-y glass-divider py-3 text-xs">
+              <div className="pr-3">
                 <p className="text-[#556070] dark:text-[#98A3B3]">Day Income</p>
                 <p className="font-mono text-base font-bold tabular-nums text-[var(--hb-accent)] mt-0.5">
                   +{formatCurrency(selectedCell.incomeTotal, currency)}
                 </p>
               </div>
-              <div className="rounded-2xl glass-subtle p-3">
+              <div className="pl-3">
                 <p className="text-[#556070] dark:text-[#98A3B3]">Day Expenses</p>
                 <p className="font-mono text-base font-bold tabular-nums text-[#C6382B] dark:text-[#FCA5A5] mt-0.5">
                   -{formatCurrency(selectedCell.expenseTotal, currency)}

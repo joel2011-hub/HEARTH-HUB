@@ -334,20 +334,28 @@ CRITICAL ACCURACY RULES:
         ? validCategories
             .slice(0, 80)
             .map((c: unknown) => String(c || '').trim())
-            .filter((c) => c && c.toLowerCase() !== 'market' && c.toLowerCase() !== 'supermarket' && !c.toLowerCase().includes('meat'))
+            .filter((c) => c && c.toLowerCase() !== 'market' && c.toLowerCase() !== 'supermarket')
         : [
             'Grains and Staples',
             'Rice and Pasta',
             'Beans and Legumes',
             'Flour and Baking Ingredients',
             'Tubers and Roots',
+            'Swallows',
+            'Soup ingredients',
             'Vegetables',
             'Fruits',
+            'Meat and poultry',
+            'Fish and seafood',
             'Dairy and Eggs',
+            'Bread and bakery',
+            'Breakfast products',
             'Cooking Oils',
             'Spices and Seasonings',
+            'Condiments',
             'Canned and Packaged Foods',
             'Frozen Foods',
+            'Beverages',
             'Bottled and Sachet Water',
             'Soft Drinks',
             'Fruit Juices',
@@ -387,7 +395,7 @@ You inspect multi-page Nigerian supermarket receipts (e.g. Shoprite, Spar, Justr
 CRITICAL CLASSIFICATION & ACCURACY RULES:
 1. TWO STRICTLY SEPARATE LEVELS:
    - Level 1: shoppingPlace MUST ONLY be "MARKET", "SUPERMARKET", or "" (empty string if not a shopping receipt, e.g., electricity bill or salary slip).
-   - Level 2: item.category MUST strictly be one of the household Product Categories below (or "Needs Review" if unclear). NEVER return "Market", "Supermarket", or "Meat and Poultry" as an item category!
+   - Level 2: item.category MUST strictly be one of the household Product Categories below (or "Needs Review" if unclear). NEVER return "Market" or "Supermarket" as an item category!
 2. Valid Level 2 Product Categories:
    ${allowedCategoriesList.join(', ')}, Needs Review
 3. Allowed standardized measurement units: kg, g, L, ml, pieces, packs, cartons, bottles, sachets, bags, dozens, crates, bunches, rolls, tins, tubes.

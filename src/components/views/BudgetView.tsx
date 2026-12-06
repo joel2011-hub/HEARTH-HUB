@@ -20,6 +20,7 @@ import {
   computeSavingsPercentage,
   formatCurrency,
   formatDisplayDate,
+  getMonthEndIso,
 } from '../../utils/finance';
 import { Button } from '../ui/Button';
 import { AnimatedNumber, ProgressRing } from '../ui/GlassPrimitives';
@@ -57,7 +58,7 @@ export const BudgetView: React.FC = () => {
   const [bCategory, setBCategory] = useState('Groceries');
   const [customBudgetCat, setCustomBudgetCat] = useState('');
   const [bStart, setBStart] = useState(`${new Date().toISOString().slice(0, 7)}-01`);
-  const [bEnd, setBEnd] = useState(`${new Date().toISOString().slice(0, 7)}-28`);
+  const [bEnd, setBEnd] = useState(getMonthEndIso(new Date()));
   const [bThresholds, setBThresholds] = useState('50, 75, 90, 100');
 
   // Quick Income / Expense Modal
@@ -78,7 +79,7 @@ export const BudgetView: React.FC = () => {
     setBCategory('Groceries');
     setCustomBudgetCat('');
     setBStart(`${new Date().toISOString().slice(0, 7)}-01`);
-    setBEnd(`${new Date().toISOString().slice(0, 7)}-28`);
+    setBEnd(getMonthEndIso(new Date()));
     setBThresholds((household?.budgetAlertThresholds || [50, 75, 90, 100]).join(', '));
     setBudgetModalOpen(true);
   };
@@ -415,14 +416,14 @@ export const BudgetView: React.FC = () => {
               Manage Savings
             </Button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-4 pt-2 border-t glass-divider">
             {savingsGoals.slice(0, 4).map((g) => {
               const pct = computeSavingsPercentage(g);
               return (
-                <div key={g.id} className="rounded-2xl glass-subtle p-4 space-y-2.5">
+                <div key={g.id} className="py-2 space-y-2">
                   <div className="flex justify-between text-xs font-semibold">
                     <span className="text-[#0E131B] dark:text-[#F4F6FA]">{g.name}</span>
-                    <span className="font-mono text-[var(--hb-accent)]">{pct}%</span>
+                    <span className="font-mono tabular-nums text-[var(--hb-accent)]">{pct}%</span>
                   </div>
                   <div className="h-2 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
                     <div
@@ -430,7 +431,7 @@ export const BudgetView: React.FC = () => {
                       style={{ width: `${pct}%`, backgroundColor: 'var(--hb-accent)' }}
                     />
                   </div>
-                  <p className="text-xs font-mono text-[#556070] dark:text-[#98A3B3]">
+                  <p className="text-xs font-mono tabular-nums text-[#556070] dark:text-[#98A3B3]">
                     {formatCurrency(g.currentAmount, currency)} / {formatCurrency(g.targetAmount, currency)}
                   </p>
                 </div>

@@ -498,6 +498,144 @@ export async function deleteShoppingItemCloud(householdId: string, itemId: strin
   }
 }
 
+export async function bulkUpdateShoppingPlaceCloud(
+  householdId: string,
+  items: ShoppingListItem[],
+  nextPlace: 'MARKET' | 'SUPERMARKET'
+): Promise<void> {
+  if (items.length === 0) return;
+  const path = `households/${householdId}/shoppingList`;
+  try {
+    const batch = writeBatch(db);
+    for (const item of items.slice(0, 100)) {
+      batch.update(doc(db, 'households', householdId, 'shoppingList', item.id), {
+        shoppingPlace: nextPlace,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function bulkDeleteShoppingItemsCloud(
+  householdId: string,
+  itemIds: string[]
+): Promise<void> {
+  if (itemIds.length === 0) return;
+  const path = `households/${householdId}/shoppingList`;
+  try {
+    const batch = writeBatch(db);
+    for (const itemId of itemIds.slice(0, 100)) {
+      batch.delete(doc(db, 'households', householdId, 'shoppingList', itemId));
+    }
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function completeShoppingPurchaseCloud(
+  householdId: string,
+  params: {
+    shoppingItem: ShoppingListItem;
+    inventoryItem: InventoryItem;
+    isNewInventory: boolean;
+    historyEntry: InventoryHistoryEntry;
+    transaction?: Transaction;
+  }
+): Promise<void> {
+  const { shoppingItem, inventoryItem, isNewInventory, historyEntry, transaction } = params;
+  const path = `households/${householdId}/shoppingList/${shoppingItem.id}`;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'households', householdId, 'shoppingList', shoppingItem.id), {
+      shoppingPlace: shoppingItem.shoppingPlace || 'SUPERMARKET',
+      requiredQuantity: shoppingItem.requiredQuantity,
+      ...(typeof shoppingItem.actualPrice === 'number' ? { actualPrice: shoppingItem.actualPrice } : {}),
+      status: shoppingItem.status,
+      ...(shoppingItem.notes ? { notes: shoppingItem.notes.slice(0, 400) } : {}),
+      ...(shoppingItem.purchasedBy ? { purchasedBy: shoppingItem.purchasedBy } : {}),
+      ...(shoppingItem.purchasedAt ? { purchasedAt: shoppingItem.purchasedAt } : {}),
+      updatedAt: serverTimestamp(),
+    });
+
+    const invRef = doc(db, 'households', householdId, 'inventory', inventoryItem.id);
+    const invPayload = {
+      ...(inventoryItem.productId ? { productId: inventoryItem.productId.slice(0, 128) } : {}),
+      name: inventoryItem.name.slice(0, 120),
+      ...(inventoryItem.brand ? { brand: inventoryItem.brand.slice(0, 100) } : {}),
+      category: inventoryItem.category.slice(0, 60),
+      ...(inventoryItem.availablePlaces?.length
+        ? { availablePlaces: inventoryItem.availablePlaces.slice(0, 2) }
+        : {}),
+      ...(inventoryItem.preferredPlace ? { preferredPlace: inventoryItem.preferredPlace } : {}),
+      quantity: inventoryItem.quantity,
+      unit: inventoryItem.unit.slice(0, 30),
+      minStockLevel: inventoryItem.minStockLevel,
+      purchasePrice: inventoryItem.purchasePrice,
+      estimatedValue: inventoryItem.estimatedValue,
+      ...(inventoryItem.purchaseDate ? { purchaseDate: inventoryItem.purchaseDate } : {}),
+      ...(inventoryItem.expiryDate ? { expiryDate: inventoryItem.expiryDate } : {}),
+      status: inventoryItem.status,
+      ...(inventoryItem.imageUrl ? { imageUrl: inventoryItem.imageUrl.slice(0, 500) } : {}),
+      ...(inventoryItem.barcode ? { barcode: inventoryItem.barcode.slice(0, 64) } : {}),
+      ...(inventoryItem.notes ? { notes: inventoryItem.notes.slice(0, 500) } : {}),
+      ...(inventoryItem.lastChangeReason ? { lastChangeReason: inventoryItem.lastChangeReason.slice(0, 120) } : {}),
+      updatedBy: inventoryItem.updatedBy,
+      updatedByName: (inventoryItem.updatedByName || 'Member').slice(0, 100),
+      updatedAt: serverTimestamp(),
+    };
+    if (isNewInventory) {
+      batch.set(invRef, {
+        ...invPayload,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      batch.update(invRef, invPayload);
+    }
+
+    batch.set(doc(db, 'households', householdId, 'inventoryHistory', historyEntry.id), {
+      productId: historyEntry.productId,
+      productName: historyEntry.productName.slice(0, 120),
+      action: historyEntry.action,
+      ...(typeof historyEntry.delta === 'number' ? { delta: historyEntry.delta } : {}),
+      ...(typeof historyEntry.previousQty === 'number' ? { previousQty: historyEntry.previousQty } : {}),
+      ...(typeof historyEntry.newQty === 'number' ? { newQty: historyEntry.newQty } : {}),
+      performedBy: historyEntry.performedBy,
+      performedByName: historyEntry.performedByName.slice(0, 100),
+      ...(historyEntry.notes ? { notes: historyEntry.notes.slice(0, 300) } : {}),
+      createdAt: serverTimestamp(),
+    });
+
+    if (transaction) {
+      batch.set(doc(db, 'households', householdId, 'transactions', transaction.id), {
+        title: transaction.title.slice(0, 140),
+        amount: transaction.amount,
+        type: transaction.type,
+        category: transaction.category.slice(0, 60),
+        ...(transaction.shoppingPlace ? { shoppingPlace: transaction.shoppingPlace } : {}),
+        ...(transaction.receiptId ? { receiptId: transaction.receiptId.slice(0, 128) } : {}),
+        date: transaction.date,
+        paymentMethod: transaction.paymentMethod.slice(0, 50),
+        ...(transaction.description ? { description: transaction.description.slice(0, 500) } : {}),
+        ...(transaction.receiptRef ? { receiptRef: transaction.receiptRef.slice(0, 300) } : {}),
+        ...(transaction.relatedShoppingItemId ? { relatedShoppingItemId: transaction.relatedShoppingItemId } : {}),
+        recordedBy: transaction.recordedBy,
+        recordedByName: transaction.recordedByName.slice(0, 100),
+        auditTrail: (transaction.auditTrail || []).slice(0, 20),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
 export async function upsertTransactionCloud(
   householdId: string,
   tx: Transaction,

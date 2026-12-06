@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpDown,
   Check,
   History,
   LayoutGrid,
@@ -11,7 +12,9 @@ import {
   Plus,
   Search,
   ShoppingBag,
+  Sparkles,
   Trash2,
+  Utensils,
 } from 'lucide-react';
 import { useHomeBase } from '../../context/HomeBaseContext';
 import {
@@ -24,6 +27,7 @@ import {
 import { searchCatalogueProducts } from '../../utils/catalogue';
 import { formatCurrency, formatDisplayDate } from '../../utils/finance';
 import { INVENTORY_STATUS_META, mapCategoryToDefaultImage } from '../../utils/inventory';
+import { areUnitsConvertible, computeConsumptionDeduction, normalizeUnitString } from '../../utils/units';
 import { Button } from '../ui/Button';
 import { AnimatedNumber, SegmentedControl } from '../ui/GlassPrimitives';
 import { Modal } from '../ui/Modal';
@@ -38,6 +42,7 @@ export const InventoryView: React.FC = () => {
     can,
     saveInventoryItem,
     adjustInventoryQuantity,
+    recordInventoryConsumption,
     markInventoryUnavailable,
     deleteInventoryItem,
     addShoppingItem,
@@ -59,6 +64,14 @@ export const InventoryView: React.FC = () => {
   const [historyItem, setHistoryItem] = useState<InventoryItem | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<InventoryItem | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // Dedicated Kitchen Consumption Tracking
+  const [consumptionItem, setConsumptionItem] = useState<InventoryItem | null>(null);
+  const [consumedQuantity, setConsumedQuantity] = useState('1');
+  const [consumedUnit, setConsumedUnit] = useState('kg');
+  const [consumptionNotes, setConsumptionNotes] = useState('');
+  const [consumptionSubmitting, setConsumptionSubmitting] = useState(false);
+  const [consumptionError, setConsumptionError] = useState('');
 
   // Form State
   const [productId, setProductId] = useState<string | undefined>(undefined);
@@ -131,6 +144,80 @@ export const InventoryView: React.FC = () => {
     setLastChangeReason(item.lastChangeReason || 'Count Correction');
     setFormError('');
     setFormOpen(true);
+  };
+
+  const openConsumptionModal = (item: InventoryItem) => {
+    setConsumptionItem(item);
+    setConsumedQuantity('1');
+    setConsumedUnit(item.unit);
+    setConsumptionNotes('');
+    setConsumptionError('');
+  };
+
+  const compatibleConsumptionUnits = useMemo(() => {
+    if (!consumptionItem) return MEASUREMENT_UNITS;
+    const base = normalizeUnitString(consumptionItem.unit);
+    const compatible = MEASUREMENT_UNITS.filter((u) => areUnitsConvertible(base, u));
+    return compatible.length > 0 ? compatible : [consumptionItem.unit as (typeof MEASUREMENT_UNITS)[number]];
+  }, [consumptionItem]);
+
+  const consumptionPreview = useMemo(() => {
+    if (!consumptionItem || !consumedQuantity) return null;
+    const num = Number(consumedQuantity);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    return computeConsumptionDeduction({
+      currentQuantity: consumptionItem.quantity,
+      currentUnit: consumptionItem.unit,
+      consumedQuantity: num,
+      consumedUnit,
+    });
+  }, [consumptionItem, consumedQuantity, consumedUnit]);
+
+  const handleConsumptionSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!consumptionItem) return;
+    const qty = Number(consumedQuantity);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      setConsumptionError('Please enter an amount greater than 0.');
+      return;
+    }
+    setConsumptionSubmitting(true);
+    setConsumptionError('');
+    try {
+      const res = await recordInventoryConsumption({
+        itemId: consumptionItem.id,
+        consumedQuantity: qty,
+        consumedUnit,
+        notes: consumptionNotes.trim() || undefined,
+      });
+      if (res.success) {
+        setConsumptionItem(null);
+      } else if (res.error) {
+        setConsumptionError(res.error);
+      }
+    } finally {
+      setConsumptionSubmitting(false);
+    }
+  };
+
+  const handleBulkReorderLowStock = async () => {
+    const needy = inventory.filter((i) => i.status === 'out_of_stock' || i.status === 'running_low');
+    for (const item of needy) {
+      const targetPlace: ShoppingPlace = item.preferredPlace || item.availablePlaces?.[0] || 'SUPERMARKET';
+      await addShoppingItem({
+        productId: item.productId,
+        name: item.name,
+        brand: item.brand,
+        category: item.category,
+        shoppingPlace: targetPlace,
+        requiredQuantity: Math.max(1, item.minStockLevel),
+        unit: item.unit,
+        estimatedPrice: item.purchasePrice || 2500,
+        priority: item.status === 'out_of_stock' ? 'urgent' : 'high',
+        source: 'inventory',
+        inventoryItemId: item.id,
+      });
+    }
   };
 
   const handleTogglePlace = (place: ShoppingPlace) => {
@@ -238,11 +325,23 @@ export const InventoryView: React.FC = () => {
             Household Inventory & Pantry
           </h2>
         </div>
-        {canEdit && (
-          <Button onClick={openAddModal} icon={<PackagePlus className="h-4 w-4" />}>
-            Add Product
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {canEdit && (kpiStats.runningLow > 0 || kpiStats.outOfStock > 0) && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleBulkReorderLowStock}
+              icon={<ShoppingBag className="h-4 w-4 text-[#D97706]" />}
+            >
+              Restock Needed ({kpiStats.runningLow + kpiStats.outOfStock})
+            </Button>
+          )}
+          {canEdit && (
+            <Button onClick={openAddModal} icon={<PackagePlus className="h-4 w-4" />}>
+              Add Product
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Stock Dashboard Summary Strip */}
@@ -521,12 +620,24 @@ export const InventoryView: React.FC = () => {
 
                 <div className="px-5 py-3 border-t glass-divider flex items-center justify-between gap-2 bg-black/[0.015] dark:bg-white/[0.02]">
                   {canEdit ? (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {item.quantity > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => openConsumptionModal(item)}
+                          aria-label={`Record consumption of ${item.name}`}
+                          title="Record Kitchen Consumption"
+                          className="min-h-[34px] px-2.5 rounded-full text-xs font-semibold bg-[var(--hb-accent-soft)] text-[var(--hb-accent)] hover:bg-[var(--hb-accent)] hover:text-white cursor-pointer transition-all flex items-center gap-1 active:scale-95"
+                        >
+                          <Utensils className="h-3 w-3" />
+                          <span>Use</span>
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => adjustInventoryQuantity(item.id, -1, undefined, 'Used / Consumed')}
+                        onClick={() => adjustInventoryQuantity(item.id, -1, undefined, 'Used in kitchen')}
                         aria-label={`Decrease ${item.name} quantity`}
-                        className="min-h-[36px] min-w-[36px] rounded-full glass-subtle flex items-center justify-center hover:bg-white dark:hover:bg-white/15 cursor-pointer transition-colors"
+                        className="min-h-[34px] min-w-[34px] rounded-full glass-subtle flex items-center justify-center hover:bg-white dark:hover:bg-white/15 cursor-pointer transition-colors active:scale-95"
                       >
                         <Minus className="h-3.5 w-3.5" />
                       </button>
@@ -534,7 +645,7 @@ export const InventoryView: React.FC = () => {
                         type="button"
                         onClick={() => adjustInventoryQuantity(item.id, 1, undefined, 'Restocked')}
                         aria-label={`Increase ${item.name} quantity`}
-                        className="min-h-[36px] min-w-[36px] rounded-full glass-subtle flex items-center justify-center hover:bg-white dark:hover:bg-white/15 cursor-pointer transition-colors"
+                        className="min-h-[34px] min-w-[34px] rounded-full glass-subtle flex items-center justify-center hover:bg-white dark:hover:bg-white/15 cursor-pointer transition-colors active:scale-95"
                       >
                         <Plus className="h-3.5 w-3.5" />
                       </button>
@@ -544,7 +655,7 @@ export const InventoryView: React.FC = () => {
                           onClick={() => markInventoryUnavailable(item.id, 'Finished')}
                           aria-label={`Mark ${item.name} finished`}
                           title="Mark Finished / Missing"
-                          className="min-h-[36px] px-2.5 rounded-full text-xs font-medium text-[#B45309] dark:text-[#FBBF24] hover:bg-amber-500/12 cursor-pointer transition-colors"
+                          className="min-h-[34px] px-2 rounded-full text-xs font-medium text-[#B45309] dark:text-[#FBBF24] hover:bg-amber-500/12 cursor-pointer transition-colors"
                         >
                           Finished
                         </button>
@@ -653,9 +764,20 @@ export const InventoryView: React.FC = () => {
                       <div className="inline-flex items-center gap-1">
                         {canEdit && (
                           <>
+                            {item.quantity > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => openConsumptionModal(item)}
+                                aria-label={`Record consumption of ${item.name}`}
+                                title="Record Kitchen Consumption"
+                                className="p-2 rounded-full text-[var(--hb-accent)] hover:bg-[var(--hb-accent-soft)] cursor-pointer transition-colors"
+                              >
+                                <Utensils className="h-3.5 w-3.5" />
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => adjustInventoryQuantity(item.id, -1, undefined, 'Used')}
+                              onClick={() => adjustInventoryQuantity(item.id, -1, undefined, 'Used in kitchen')}
                               aria-label={`Decrease ${item.name} quantity`}
                               className="p-2 rounded-full hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
                             >
@@ -688,6 +810,129 @@ export const InventoryView: React.FC = () => {
           </table>
         </div>
       )}
+
+      {/* Kitchen Consumption Modal */}
+      <Modal
+        open={Boolean(consumptionItem)}
+        onClose={() => setConsumptionItem(null)}
+        title={consumptionItem ? `Record Consumption — ${consumptionItem.name}` : 'Record Consumption'}
+        subtitle="Log pantry usage accurately to keep inventory and reorder alerts synchronized."
+      >
+        {consumptionItem && (
+          <form onSubmit={handleConsumptionSubmit} className="space-y-4">
+            <div className="p-3.5 rounded-2xl glass-subtle flex items-center justify-between text-xs">
+              <div>
+                <span className="text-[#556070] dark:text-[#98A3B3] block">Current Stock</span>
+                <span className="font-mono text-base font-bold text-[#0E131B] dark:text-[#F4F6FA]">
+                  {consumptionItem.quantity} {consumptionItem.unit}
+                </span>
+              </div>
+              <div className="text-right">
+                <span className="text-[#556070] dark:text-[#98A3B3] block">Min Alert Level</span>
+                <span className="font-mono text-xs font-semibold text-[#556070] dark:text-[#98A3B3]">
+                  {consumptionItem.minStockLevel} {consumptionItem.unit}
+                </span>
+              </div>
+            </div>
+
+            {consumptionError && (
+              <div className="p-3 rounded-xl bg-red-500/10 text-[#C6382B] dark:text-[#F87171] text-xs font-medium flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>{consumptionError}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="consume-qty" className="block text-xs font-medium mb-1">
+                  Amount Used / Cooked
+                </label>
+                <input
+                  id="consume-qty"
+                  type="number"
+                  step="any"
+                  min="0.01"
+                  required
+                  value={consumedQuantity}
+                  onChange={(e) => setConsumedQuantity(e.target.value)}
+                  placeholder="e.g. 2"
+                  className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm font-mono"
+                  autoFocus
+                />
+              </div>
+
+              <div>
+                <label htmlFor="consume-unit" className="block text-xs font-medium mb-1">
+                  Unit
+                </label>
+                <select
+                  id="consume-unit"
+                  value={consumedUnit}
+                  onChange={(e) => setConsumedUnit(e.target.value)}
+                  className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm"
+                >
+                  {compatibleConsumptionUnits.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Live Calculation Preview */}
+            {consumptionPreview && (
+              <div
+                className={`p-3 rounded-2xl border text-xs space-y-1 transition-all ${
+                  consumptionPreview.remainingQuantity <= 0
+                    ? 'bg-red-500/10 border-red-500/25 text-[#A8271C] dark:text-[#FCA5A5]'
+                    : consumptionPreview.remainingQuantity <= consumptionItem.minStockLevel
+                      ? 'bg-amber-500/10 border-amber-500/25 text-[#9A5B13] dark:text-[#FCD34D]'
+                      : 'bg-emerald-500/10 border-emerald-500/25 text-[#15614B] dark:text-[#6EE7B7]'
+                }`}
+              >
+                <div className="flex items-center justify-between font-medium">
+                  <span>Deduction Preview:</span>
+                  <span className="font-mono font-bold">
+                    {consumptionItem.quantity} {consumptionItem.unit} →{' '}
+                    {consumptionPreview.remainingQuantity} {consumptionPreview.remainingUnit}
+                  </span>
+                </div>
+                <p className="text-[11px] opacity-90">
+                  {consumptionPreview.remainingQuantity <= 0
+                    ? '⚠️ This will deplete this product entirely (Out of Stock).'
+                    : consumptionPreview.remainingQuantity <= consumptionItem.minStockLevel
+                      ? '⚠️ Stock will drop below minimum threshold (Running Low).'
+                      : '✓ Stock remains within safe inventory levels.'}
+                </p>
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="consume-notes" className="block text-xs font-medium mb-1">
+                Context / Meal / Notes (Optional)
+              </label>
+              <input
+                id="consume-notes"
+                type="text"
+                value={consumptionNotes}
+                onChange={(e) => setConsumptionNotes(e.target.value)}
+                placeholder="e.g. Sunday family Jollof rice, Dinner, Baking"
+                className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            <div className="pt-2 flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setConsumptionItem(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" loading={consumptionSubmitting} icon={<Utensils className="h-4 w-4" />}>
+                Confirm & Deduct
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
 
       {/* Add / Edit Modal */}
       <Modal

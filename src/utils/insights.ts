@@ -3,17 +3,24 @@ import type {
   CurrencyCode,
   InventoryItem,
   RecurringPayment,
+  SavingsGoal,
   ShoppingListItem,
   Transaction,
 } from '../types/homebase';
-import { computeBudgetProgress, computeFinancialSummary, formatCurrency } from './finance';
+import {
+  computeBudgetProgress,
+  computeFinancialSummary,
+  computeMonthOverMonthComparison,
+  computeSavingsPercentage,
+  formatCurrency,
+} from './finance';
 
 export interface SmartInsight {
   id: string;
   severity: 'info' | 'warning' | 'critical' | 'positive';
   text: string;
   actionLabel: string;
-  actionView: 'inventory' | 'shopping' | 'budget' | 'transactions' | 'scanner';
+  actionView: 'inventory' | 'shopping' | 'budget' | 'transactions' | 'scanner' | 'savings';
 }
 
 export function generateSmartInsights(params: {
@@ -22,11 +29,21 @@ export function generateSmartInsights(params: {
   budgets: Budget[];
   transactions: Transaction[];
   recurringPayments: RecurringPayment[];
+  savingsGoals?: SavingsGoal[];
   currency: CurrencyCode;
   isStaff: boolean;
 }): SmartInsight[] {
   const insights: SmartInsight[] = [];
-  const { inventory, shoppingList, budgets, transactions, recurringPayments, currency, isStaff } = params;
+  const {
+    inventory,
+    shoppingList,
+    budgets,
+    transactions,
+    recurringPayments,
+    savingsGoals = [],
+    currency,
+    isStaff,
+  } = params;
 
   const outOfStock = inventory.filter((i) => i.status === 'out_of_stock');
   const runningLow = inventory.filter((i) => i.status === 'running_low');
@@ -100,6 +117,35 @@ export function generateSmartInsights(params: {
       }
     }
 
+    const mom = computeMonthOverMonthComparison(transactions);
+    if (mom.previousMonthExpense > 0 && Math.abs(mom.deltaPct) >= 10) {
+      insights.push({
+        id: 'mom-spending',
+        severity: mom.trend === 'up' ? 'warning' : 'positive',
+        text:
+          mom.trend === 'up'
+            ? `Monthly spending is up ${mom.deltaPct}% (${formatCurrency(mom.deltaAmount, currency)}) compared to last month.`
+            : `Monthly spending is down ${Math.abs(mom.deltaPct)}% (${formatCurrency(Math.abs(mom.deltaAmount), currency)}) compared to last month.`,
+        actionLabel: 'View Reports',
+        actionView: 'transactions',
+      });
+    }
+
+    const nearGoal = savingsGoals.find((g) => {
+      const pct = computeSavingsPercentage(g);
+      return pct >= 75 && pct < 100;
+    });
+    if (nearGoal) {
+      const pct = computeSavingsPercentage(nearGoal);
+      insights.push({
+        id: `savings-milestone-${nearGoal.id}`,
+        severity: 'positive',
+        text: `"${nearGoal.name}" is ${pct}% funded—only ${formatCurrency(Math.max(0, nearGoal.targetAmount - nearGoal.currentAmount), currency)} left to reach your target.`,
+        actionLabel: 'Open Savings',
+        actionView: 'savings',
+      });
+    }
+
     if (summary.totalMonthlyBudget > 0 && summary.monthlyExpenses <= summary.totalMonthlyBudget * 0.75) {
       insights.push({
         id: 'budget-healthy',
@@ -123,5 +169,5 @@ export function generateSmartInsights(params: {
     }
   }
 
-  return insights.slice(0, 5);
+  return insights.slice(0, 6);
 }

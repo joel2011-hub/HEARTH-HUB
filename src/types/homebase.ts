@@ -59,6 +59,9 @@ export const MEASUREMENT_UNITS = [
   'rolls',
   'tins',
   'tubes',
+  'tubers',
+  'loaves',
+  'cups',
 ] as const;
 
 export type MeasurementUnit = (typeof MEASUREMENT_UNITS)[number];
@@ -75,42 +78,60 @@ export interface ProductCategoryMeta {
   isDefault?: boolean;
 }
 
-// LEVEL TWO: PRODUCT CATEGORIES (Exact Part 1 Taxonomy — no Meat & Poultry category)
+// LEVEL TWO: PRODUCT CATEGORIES (Comprehensive 20 Nigerian Household Categories + Legacy Aliases)
 export const DEFAULT_PRODUCT_CATEGORIES: ReadonlyArray<ProductCategoryMeta> = [
-  // Food and Grocery Categories
+  // 1-14: Food and Grocery
+  { name: 'Rice and grains', group: 'Food and Grocery', isDefault: true },
+  { name: 'Beans and legumes', group: 'Food and Grocery', isDefault: true },
+  { name: 'Tubers and staples', group: 'Food and Grocery', isDefault: true },
+  { name: 'Swallows', group: 'Food and Grocery', isDefault: true },
+  { name: 'Meat and poultry', group: 'Food and Grocery', isDefault: true },
+  { name: 'Fish and seafood', group: 'Food and Grocery', isDefault: true },
+  { name: 'Cooking oils and fats', group: 'Food and Grocery', isDefault: true },
+  { name: 'Seasonings and spices', group: 'Food and Grocery', isDefault: true },
+  { name: 'Fresh vegetables', group: 'Food and Grocery', isDefault: true },
+  { name: 'Fruits', group: 'Food and Grocery', isDefault: true },
+  { name: 'Soup ingredients', group: 'Food and Grocery', isDefault: true },
+  { name: 'Dairy products', group: 'Food and Grocery', isDefault: true },
+  { name: 'Bread and bakery', group: 'Food and Grocery', isDefault: true },
+  { name: 'Breakfast products', group: 'Food and Grocery', isDefault: true },
+  { name: 'Canned foods', group: 'Food and Grocery', isDefault: true },
+  { name: 'Condiments', group: 'Food and Grocery', isDefault: true },
+
+  // 15-16: Drinks and Snacks
+  { name: 'Beverages', group: 'Drinks and Snacks', isDefault: true },
+  { name: 'Snacks', group: 'Drinks and Snacks', isDefault: true },
+
+  // 17-18: Household Products
+  { name: 'Cleaning supplies', group: 'Household Products', isDefault: true },
+  { name: 'Kitchen essentials', group: 'Household Products', isDefault: true },
+
+  // Legacy & Alias Compatibility
   { name: 'Grains and Staples', group: 'Food and Grocery', isDefault: true },
   { name: 'Rice and Pasta', group: 'Food and Grocery', isDefault: true },
   { name: 'Beans and Legumes', group: 'Food and Grocery', isDefault: true },
   { name: 'Flour and Baking Ingredients', group: 'Food and Grocery', isDefault: true },
   { name: 'Tubers and Roots', group: 'Food and Grocery', isDefault: true },
   { name: 'Vegetables', group: 'Food and Grocery', isDefault: true },
-  { name: 'Fruits', group: 'Food and Grocery', isDefault: true },
   { name: 'Dairy and Eggs', group: 'Food and Grocery', isDefault: true },
   { name: 'Cooking Oils', group: 'Food and Grocery', isDefault: true },
   { name: 'Spices and Seasonings', group: 'Food and Grocery', isDefault: true },
   { name: 'Canned and Packaged Foods', group: 'Food and Grocery', isDefault: true },
   { name: 'Frozen Foods', group: 'Food and Grocery', isDefault: true },
-
-  // Drinks and Snacks
   { name: 'Bottled and Sachet Water', group: 'Drinks and Snacks', isDefault: true },
   { name: 'Soft Drinks', group: 'Drinks and Snacks', isDefault: true },
   { name: 'Fruit Juices', group: 'Drinks and Snacks', isDefault: true },
   { name: 'Malt Drinks', group: 'Drinks and Snacks', isDefault: true },
   { name: 'Tea and Coffee', group: 'Drinks and Snacks', isDefault: true },
   { name: 'Breakfast Beverages', group: 'Drinks and Snacks', isDefault: true },
-  { name: 'Snacks', group: 'Drinks and Snacks', isDefault: true },
   { name: 'Biscuits and Sweets', group: 'Drinks and Snacks', isDefault: true },
   { name: 'Cereals and Breakfast Foods', group: 'Drinks and Snacks', isDefault: true },
-
-  // Household Products
   { name: 'Cleaning Supplies', group: 'Household Products', isDefault: true },
   { name: 'Laundry Products', group: 'Household Products', isDefault: true },
   { name: 'Kitchen Supplies', group: 'Household Products', isDefault: true },
   { name: 'Paper Products', group: 'Household Products', isDefault: true },
   { name: 'Household Essentials', group: 'Household Products', isDefault: true },
   { name: 'Storage and Organisation', group: 'Household Products', isDefault: true },
-
-  // Personal and Family Care
   { name: 'Personal Care', group: 'Personal and Family Care', isDefault: true },
   { name: 'Toiletries', group: 'Personal and Family Care', isDefault: true },
   { name: 'Hair Care', group: 'Personal and Family Care', isDefault: true },

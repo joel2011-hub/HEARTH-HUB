@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
   Calendar,
   Camera,
   CheckCircle2,
@@ -29,6 +31,30 @@ import { Button } from '../ui/Button';
 import { AnimatedNumber, ProgressRing } from '../ui/GlassPrimitives';
 import { Modal } from '../ui/Modal';
 
+type DashboardWidgetKey =
+  | 'smartInsights'
+  | 'financialOverview'
+  | 'inventoryOverview'
+  | 'shoppingOverview'
+  | 'recentActivity';
+
+const WIDGET_ORDER_STORAGE_KEY = 'homebase_widget_order_v1';
+const DEFAULT_WIDGET_ORDER: DashboardWidgetKey[] = [
+  'smartInsights',
+  'financialOverview',
+  'inventoryOverview',
+  'shoppingOverview',
+  'recentActivity',
+];
+
+const WIDGET_LABELS: Record<DashboardWidgetKey, string> = {
+  smartInsights: 'Smart Insights Strip',
+  financialOverview: 'Financial & Budget Overview',
+  inventoryOverview: 'Kitchen Inventory Overview',
+  shoppingOverview: 'Shopping Readiness',
+  recentActivity: 'Recent Household Updates',
+};
+
 export const OverviewView: React.FC = () => {
   const {
     household,
@@ -39,6 +65,7 @@ export const OverviewView: React.FC = () => {
     shoppingList,
     transactions,
     budgets,
+    savingsGoals,
     recurringPayments,
     activityLogs,
     pendingInvites,
@@ -53,6 +80,41 @@ export const OverviewView: React.FC = () => {
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [financeScannerOpen, setFinanceScannerOpen] = useState(false);
   const [acceptingInviteId, setAcceptingInviteId] = useState<string | null>(null);
+  const [widgetOrder, setWidgetOrder] = useState<DashboardWidgetKey[]>(() => {
+    try {
+      const saved = localStorage.getItem(WIDGET_ORDER_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as string[];
+        const valid = parsed.filter((k): k is DashboardWidgetKey =>
+          DEFAULT_WIDGET_ORDER.includes(k as DashboardWidgetKey)
+        );
+        for (const k of DEFAULT_WIDGET_ORDER) {
+          if (!valid.includes(k)) valid.push(k);
+        }
+        return valid;
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_WIDGET_ORDER;
+  });
+
+  const moveWidget = (key: DashboardWidgetKey, dir: -1 | 1) => {
+    setWidgetOrder((prev) => {
+      const idx = prev.indexOf(key);
+      const target = idx + dir;
+      if (idx < 0 || target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      [next[idx], next[target]] = [next[target], next[idx]];
+      try {
+        localStorage.setItem(WIDGET_ORDER_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
   const canRecordFinances = !isStaff && can('recordExpenses');
   const currency = household?.currency ?? 'NGN';
   const dateFormat = household?.dateFormat ?? 'DD/MM/YYYY';
@@ -65,10 +127,11 @@ export const OverviewView: React.FC = () => {
         budgets,
         transactions,
         recurringPayments,
+        savingsGoals,
         currency,
         isStaff,
       }),
-    [inventory, shoppingList, budgets, transactions, recurringPayments, currency, isStaff]
+    [inventory, shoppingList, budgets, transactions, recurringPayments, savingsGoals, currency, isStaff]
   );
 
   // Staff Simplified Dashboard (Strictly Zero Financial Data)
@@ -410,54 +473,67 @@ export const OverviewView: React.FC = () => {
         </div>
       </div>
 
-      {/* Smart Insights Flowing Strip */}
-      {widgets.smartInsights && insights.length > 0 && (
-        <section aria-label="Smart household insights" className="rounded-[26px] glass-panel p-5">
-          <div className="flex items-center justify-between gap-2 mb-3.5">
-            <h3 className="font-display text-sm font-semibold text-[#0E131B] dark:text-[#F4F6FA]">
-              Smart Insights
-            </h3>
-            <span className="hidden sm:inline text-xs text-[#556070] dark:text-[#98A3B3]">
-              Calculated from live household records
-            </span>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-            {insights.map((ins) => (
-              <div
-                key={ins.id}
-                className="rounded-2xl glass-subtle p-3.5 flex items-start justify-between gap-3 transition-transform duration-200 hover:-translate-y-0.5"
-              >
-                <div className="flex items-start gap-2.5 min-w-0">
-                  {ins.severity === 'critical' ? (
-                    <AlertCircle className="h-4 w-4 text-[#C6382B] shrink-0 mt-0.5" />
-                  ) : ins.severity === 'warning' ? (
-                    <AlertCircle className="h-4 w-4 text-[#D97706] shrink-0 mt-0.5" />
-                  ) : ins.severity === 'positive' ? (
-                    <CheckCircle2 className="h-4 w-4 text-[var(--hb-accent)] shrink-0 mt-0.5" />
-                  ) : (
-                    <TrendingUp className="h-4 w-4 text-[var(--hb-accent)] shrink-0 mt-0.5" />
-                  )}
-                  <p className="text-xs leading-relaxed text-[#0E131B] dark:text-[#F4F6FA]">{ins.text}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveView(ins.actionView)}
-                  className="text-[11px] font-semibold text-[var(--hb-accent)] whitespace-nowrap hover:underline cursor-pointer shrink-0"
+      {/* Smart Insights Flowing Strip (Top Position when earlier in order) */}
+      {widgets.smartInsights &&
+        insights.length > 0 &&
+        widgetOrder.indexOf('smartInsights') <= 2 && (
+          <section aria-label="Smart household insights" className="rounded-[26px] glass-panel p-5">
+            <div className="flex items-center justify-between gap-2 mb-3.5">
+              <h3 className="font-display text-sm font-semibold text-[#0E131B] dark:text-[#F4F6FA]">
+                Smart Insights
+              </h3>
+              <span className="hidden sm:inline text-xs text-[#556070] dark:text-[#98A3B3]">
+                Calculated from live household records
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+              {insights.map((ins) => (
+                <div
+                  key={ins.id}
+                  className="rounded-2xl glass-subtle p-3.5 flex items-start justify-between gap-3 transition-transform duration-200 hover:-translate-y-0.5"
                 >
-                  {ins.actionLabel}
-                </button>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    {ins.severity === 'critical' ? (
+                      <AlertCircle className="h-4 w-4 text-[#C6382B] shrink-0 mt-0.5" />
+                    ) : ins.severity === 'warning' ? (
+                      <AlertCircle className="h-4 w-4 text-[#D97706] shrink-0 mt-0.5" />
+                    ) : ins.severity === 'positive' ? (
+                      <CheckCircle2 className="h-4 w-4 text-[var(--hb-accent)] shrink-0 mt-0.5" />
+                    ) : (
+                      <TrendingUp className="h-4 w-4 text-[var(--hb-accent)] shrink-0 mt-0.5" />
+                    )}
+                    <p className="text-xs leading-relaxed text-[#0E131B] dark:text-[#F4F6FA]">{ins.text}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView(ins.actionView)}
+                    className="text-[11px] font-semibold text-[var(--hb-accent)] whitespace-nowrap hover:underline cursor-pointer shrink-0"
+                  >
+                    {ins.actionLabel}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
-      {/* Main Asymmetric Spatial Grid */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Left 7 Columns: Financial Command */}
-        <div className="xl:col-span-7 space-y-6">
-          {widgets.financialOverview && (
-            <section className="rounded-[26px] glass-panel p-6 space-y-6">
+      {/* Main Asymmetric Spatial Grid (Honors User Widget Order) */}
+      {(() => {
+        const leftOrder = widgetOrder.filter(
+          (k): k is 'financialOverview' | 'recentActivity' =>
+            k === 'financialOverview' || k === 'recentActivity'
+        );
+        const rightOrder = widgetOrder.filter(
+          (k): k is 'inventoryOverview' | 'shoppingOverview' =>
+            k === 'inventoryOverview' || k === 'shoppingOverview'
+        );
+        const firstTwoColKey = widgetOrder.find((k) => k !== 'smartInsights');
+        const rightFirst =
+          firstTwoColKey === 'inventoryOverview' || firstTwoColKey === 'shoppingOverview';
+
+        const renderFinancialSection = () =>
+          widgets.financialOverview ? (
+            <section key="financialOverview" className="rounded-[26px] glass-panel p-6 space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <div
@@ -631,11 +707,11 @@ export const OverviewView: React.FC = () => {
                 </div>
               )}
             </section>
-          )}
+          ) : null;
 
-          {/* Recent Activity Log */}
-          {widgets.recentActivity && (
-            <section className="rounded-[26px] glass-panel p-6 space-y-4">
+        const renderActivitySection = () =>
+          widgets.recentActivity ? (
+            <section key="recentActivity" className="rounded-[26px] glass-panel p-6 space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-base font-semibold text-[#0E131B] dark:text-[#F4F6FA]">
                   Recent Household Updates
@@ -668,13 +744,11 @@ export const OverviewView: React.FC = () => {
                 </div>
               )}
             </section>
-          )}
-        </div>
+          ) : null;
 
-        {/* Right 5 Columns: Kitchen & Shopping Readiness */}
-        <div className="xl:col-span-5 space-y-6">
-          {widgets.inventoryOverview && (
-            <section className="rounded-[26px] glass-panel p-6 space-y-5">
+        const renderInventorySection = () =>
+          widgets.inventoryOverview ? (
+            <section key="inventoryOverview" className="rounded-[26px] glass-panel p-6 space-y-5">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <div
@@ -761,10 +835,11 @@ export const OverviewView: React.FC = () => {
                 </div>
               )}
             </section>
-          )}
+          ) : null;
 
-          {widgets.shoppingOverview && (
-            <section className="rounded-[26px] glass-panel p-6 space-y-4">
+        const renderShoppingSection = () =>
+          widgets.shoppingOverview ? (
+            <section key="shoppingOverview" className="rounded-[26px] glass-panel p-6 space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <div className="h-10 w-10 rounded-2xl bg-amber-500/12 text-[#B45309] dark:text-[#FBBF24] flex items-center justify-center">
@@ -812,39 +887,113 @@ export const OverviewView: React.FC = () => {
                 </div>
               )}
             </section>
-          )}
-        </div>
-      </div>
+          ) : null;
+
+        return (
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+            <div className={`xl:col-span-7 space-y-6 ${rightFirst ? 'xl:order-2' : 'xl:order-1'}`}>
+              {leftOrder.map((k) =>
+                k === 'financialOverview' ? renderFinancialSection() : renderActivitySection()
+              )}
+            </div>
+            <div className={`xl:col-span-5 space-y-6 ${rightFirst ? 'xl:order-1' : 'xl:order-2'}`}>
+              {rightOrder.map((k) =>
+                k === 'inventoryOverview' ? renderInventorySection() : renderShoppingSection()
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Smart Insights Flowing Strip (Bottom Position when moved down in order) */}
+      {widgets.smartInsights &&
+        insights.length > 0 &&
+        widgetOrder.indexOf('smartInsights') > 2 && (
+          <section aria-label="Smart household insights" className="rounded-[26px] glass-panel p-5">
+            <div className="flex items-center justify-between gap-2 mb-3.5">
+              <h3 className="font-display text-sm font-semibold text-[#0E131B] dark:text-[#F4F6FA]">
+                Smart Insights
+              </h3>
+              <span className="hidden sm:inline text-xs text-[#556070] dark:text-[#98A3B3]">
+                Calculated from live household records
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+              {insights.map((ins) => (
+                <div
+                  key={ins.id}
+                  className="rounded-2xl glass-subtle p-3.5 flex items-start justify-between gap-3 transition-transform duration-200 hover:-translate-y-0.5"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    {ins.severity === 'critical' ? (
+                      <AlertCircle className="h-4 w-4 text-[#C6382B] shrink-0 mt-0.5" />
+                    ) : ins.severity === 'warning' ? (
+                      <AlertCircle className="h-4 w-4 text-[#D97706] shrink-0 mt-0.5" />
+                    ) : ins.severity === 'positive' ? (
+                      <CheckCircle2 className="h-4 w-4 text-[var(--hb-accent)] shrink-0 mt-0.5" />
+                    ) : (
+                      <TrendingUp className="h-4 w-4 text-[var(--hb-accent)] shrink-0 mt-0.5" />
+                    )}
+                    <p className="text-xs leading-relaxed text-[#0E131B] dark:text-[#F4F6FA]">{ins.text}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView(ins.actionView)}
+                    className="text-[11px] font-semibold text-[var(--hb-accent)] whitespace-nowrap hover:underline cursor-pointer shrink-0"
+                  >
+                    {ins.actionLabel}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
       {/* Customize Widgets Modal */}
       <Modal
         open={customizeOpen}
         onClose={() => setCustomizeOpen(false)}
         title="Customize Dashboard Widgets"
-        subtitle="Choose which sections appear on your Overview screen."
+        subtitle="Toggle visibility and reorder sections on your Overview screen."
       >
         <div className="space-y-3">
-          {(
-            [
-              { key: 'smartInsights', label: 'Smart Insights Strip' },
-              { key: 'financialOverview', label: 'Financial & Budget Overview' },
-              { key: 'inventoryOverview', label: 'Kitchen Inventory Overview' },
-              { key: 'shoppingOverview', label: 'Shopping Readiness' },
-              { key: 'recentActivity', label: 'Recent Household Updates' },
-            ] as const
-          ).map((w) => (
-            <label
-              key={w.key}
-              className="flex items-center justify-between p-3.5 rounded-2xl glass-subtle cursor-pointer"
+          {widgetOrder.map((key, idx) => (
+            <div
+              key={key}
+              className="flex items-center justify-between gap-3 p-3.5 rounded-2xl glass-subtle"
             >
-              <span className="text-sm font-medium text-[#0E131B] dark:text-[#F4F6FA]">{w.label}</span>
-              <input
-                type="checkbox"
-                checked={widgets[w.key]}
-                onChange={(e) => updateWidgets({ ...widgets, [w.key]: e.target.checked })}
-                className="h-4 w-4 accent-[var(--hb-accent)]"
-              />
-            </label>
+              <label className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={widgets[key]}
+                  onChange={(e) => updateWidgets({ ...widgets, [key]: e.target.checked })}
+                  className="h-4 w-4 accent-[var(--hb-accent)] shrink-0"
+                />
+                <span className="text-sm font-medium text-[#0E131B] dark:text-[#F4F6FA] truncate">
+                  {WIDGET_LABELS[key]}
+                </span>
+              </label>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  disabled={idx === 0}
+                  onClick={() => moveWidget(key, -1)}
+                  aria-label={`Move ${WIDGET_LABELS[key]} up`}
+                  className="p-1.5 rounded-lg hover:bg-black/[0.06] dark:hover:bg-white/[0.08] disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <ArrowUp className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={idx === widgetOrder.length - 1}
+                  onClick={() => moveWidget(key, 1)}
+                  aria-label={`Move ${WIDGET_LABELS[key]} down`}
+                  className="p-1.5 rounded-lg hover:bg-black/[0.06] dark:hover:bg-white/[0.08] disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <ArrowDown className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
           ))}
           <div className="pt-2 flex justify-end">
             <Button onClick={() => setCustomizeOpen(false)}>Done</Button>

@@ -8,7 +8,10 @@ import {
   addCustomCategoryCloud,
   addInventoryHistoryCloud,
   addNotificationCloud,
+  bulkDeleteShoppingItemsCloud,
+  bulkUpdateShoppingPlaceCloud,
   checkPendingInvites,
+  completeShoppingPurchaseCloud,
   createHouseholdCloud,
   createInviteAndMemberCloud,
   deleteBudgetCloud,
@@ -76,9 +79,10 @@ import {
   normalizeProductToken,
   validateNewCategoryName,
 } from '../utils/catalogue';
-import { computeBudgetProgress, computeNextDueDate, formatCurrency } from '../utils/finance';
+import { computeBudgetProgress, computeNextDueDate, formatCurrency, getMonthEndIso } from '../utils/finance';
 import { deduplicateHouseholdMembers, findLinkedInviteIds } from '../utils/family';
 import { computeInventoryStatus, findDuplicateShoppingItem, mapCategoryToDefaultImage } from '../utils/inventory';
+import { computeConsumptionDeduction } from '../utils/units';
 
 const PREVIEW_STORAGE_KEY = 'homebase_preview_workspace_v1';
 const PREVIEW_ASSETS_STORAGE_KEY = 'homebase_preview_receipt_assets_v1';
@@ -145,6 +149,12 @@ interface HomeBaseContextValue {
     item: Omit<InventoryItem, 'id' | 'status' | 'updatedBy' | 'updatedByName' | 'updatedAt'> & { id?: string }
   ) => Promise<void>;
   adjustInventoryQuantity: (itemId: string, delta: number, notes?: string, reason?: string) => Promise<void>;
+  recordInventoryConsumption: (params: {
+    itemId: string;
+    consumedQuantity: number;
+    consumedUnit: string;
+    notes?: string;
+  }) => Promise<{ success: boolean; error?: string; remainingQuantity?: number }>;
   markInventoryUnavailable: (itemId: string, reason?: string) => Promise<void>;
   deleteInventoryItem: (itemId: string) => Promise<void>;
   recordScanSession: (
@@ -170,6 +180,15 @@ interface HomeBaseContextValue {
   }) => Promise<void>;
   updateShoppingItem: (item: ShoppingListItem) => Promise<void>;
   moveShoppingItemPlace: (itemId: string, nextPlace: ShoppingPlace) => Promise<void>;
+  bulkMoveShoppingPlace: (itemIds: string[], nextPlace: ShoppingPlace) => Promise<void>;
+  bulkCompleteShoppingPurchase: (params: {
+    itemIds: string[];
+    paymentMethod: string;
+    shoppingPlace?: ShoppingPlace;
+    totalOverride?: number;
+    notes?: string;
+  }) => Promise<void>;
+  bulkRemoveShoppingItems: (itemIds: string[]) => Promise<void>;
   clearCompletedShopping: () => Promise<void>;
   removeShoppingItem: (itemId: string) => Promise<void>;
   completeShoppingPurchase: (params: {
@@ -1129,7 +1148,7 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const hid = makeSafeId('hb');
       const today = new Date().toISOString().slice(0, 10);
       const monthStart = `${today.slice(0, 7)}-01`;
-      const monthEnd = `${today.slice(0, 7)}-28`;
+      const monthEnd = getMonthEndIso(today);
       const displayName = authUser.displayName || authUser.email?.split('@')[0] || 'Admin';
 
       const newHousehold: Household = {
@@ -1413,6 +1432,107 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     },
     [household, currentMember, inventory, isPreviewMode, commitPreview, recordActivityAndNotify]
+  );
+
+  const recordInventoryConsumption: HomeBaseContextValue['recordInventoryConsumption'] = useCallback(
+    async ({ itemId, consumedQuantity, consumedUnit, notes }) => {
+      if (!household || !currentMember) return { success: false, error: 'Household not active' };
+      const existingItem = inventory.find((i) => i.id === itemId);
+      if (!existingItem) return { success: false, error: 'Product not found in inventory' };
+
+      const deduction = computeConsumptionDeduction({
+        currentQuantity: existingItem.quantity,
+        currentUnit: existingItem.unit,
+        consumedQuantity,
+        consumedUnit,
+      });
+
+      if (!deduction.success) {
+        pushToast(deduction.error || 'Failed to record consumption', 'error');
+        return { success: false, error: deduction.error };
+      }
+
+      const nextQty = deduction.remainingQuantity;
+      const delta = -(deduction.convertedConsumedInStockUnit ?? consumedQuantity);
+      const nextStatus = computeInventoryStatus({
+        quantity: nextQty,
+        minStockLevel: existingItem.minStockLevel,
+        expiryDate: existingItem.expiryDate,
+      });
+
+      const resolvedReason = notes
+        ? `Consumed: ${notes} (${consumedQuantity} ${consumedUnit})`
+        : `Kitchen consumption: ${consumedQuantity} ${consumedUnit}`;
+
+      const updated: InventoryItem = {
+        ...existingItem,
+        quantity: nextQty,
+        estimatedValue: Number((nextQty * existingItem.purchasePrice).toFixed(2)),
+        status: nextStatus,
+        lastChangeReason: resolvedReason,
+        updatedBy: currentMember.uid,
+        updatedByName: currentMember.displayName,
+        updatedAt: new Date().toISOString(),
+      };
+
+      const histEntry: InventoryHistoryEntry = {
+        id: makeSafeId('ih'),
+        productId: existingItem.id,
+        productName: existingItem.name,
+        action: 'removed',
+        delta,
+        previousQty: existingItem.quantity,
+        newQty: nextQty,
+        performedBy: currentMember.uid,
+        performedByName: currentMember.displayName,
+        notes: resolvedReason,
+        createdAt: new Date().toISOString(),
+      };
+
+      if (isPreviewMode) {
+        commitPreview((prev) => ({
+          ...prev,
+          inventory: prev.inventory.map((i) => (i.id === itemId ? updated : i)),
+          inventoryHistory: [histEntry, ...prev.inventoryHistory],
+        }));
+      } else {
+        await upsertInventoryCloud(household.id, updated, false);
+        await addInventoryHistoryCloud(household.id, histEntry);
+      }
+
+      if (nextStatus === 'running_low' || nextStatus === 'out_of_stock') {
+        setLowStockPromptItem(updated);
+        await recordActivityAndNotify(
+          {
+            action: 'Recorded kitchen consumption',
+            category: 'inventory',
+            summary: `Used ${consumedQuantity} ${consumedUnit} of ${updated.name}. Remaining: ${nextQty} ${updated.unit}.`,
+            isFinancial: false,
+          },
+          {
+            title: `${updated.name} ${nextStatus === 'out_of_stock' ? 'Depleted' : 'Running Low'}`,
+            message: `${updated.name} now has ${nextQty} ${updated.unit} left (minimum: ${updated.minStockLevel}).`,
+            type: nextStatus === 'out_of_stock' ? 'missing' : 'low_stock',
+            targetRole: 'all',
+            actionView: 'inventory',
+          }
+        );
+      } else {
+        await recordActivityAndNotify({
+          action: 'Recorded kitchen consumption',
+          category: 'inventory',
+          summary: `Used ${consumedQuantity} ${consumedUnit} of ${updated.name}. Remaining: ${nextQty} ${updated.unit}.`,
+          isFinancial: false,
+        });
+      }
+
+      pushToast(
+        `Recorded consumption of ${consumedQuantity} ${consumedUnit} ${updated.name} (${nextQty} ${updated.unit} remaining).`,
+        'success'
+      );
+      return { success: true, remainingQuantity: nextQty };
+    },
+    [household, currentMember, inventory, isPreviewMode, commitPreview, recordActivityAndNotify, pushToast]
   );
 
   const markInventoryUnavailable = useCallback(
@@ -1727,7 +1847,7 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     async ({ itemId, actualQuantity, actualPrice, paymentMethod, shoppingPlace, notes }) => {
       if (!household || !currentMember) return;
       const item = shoppingList.find((s) => s.id === itemId);
-      if (!item) return;
+      if (!item || item.status === 'purchased') return;
 
       const resolvedPlace: ShoppingPlace = shoppingPlace || item.shoppingPlace || 'SUPERMARKET';
       const today = new Date().toISOString().slice(0, 10);
@@ -1838,12 +1958,13 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           transactions: isStaff ? prev.transactions : [newTx, ...prev.transactions],
         }));
       } else {
-        await upsertShoppingItemCloud(household.id, updatedShopping, false);
-        await upsertInventoryCloud(household.id, nextInvItem, !matchedInv);
-        await addInventoryHistoryCloud(household.id, invHist);
-        if (!isStaff && can('recordExpenses')) {
-          await upsertTransactionCloud(household.id, newTx, true);
-        }
+        await completeShoppingPurchaseCloud(household.id, {
+          shoppingItem: updatedShopping,
+          inventoryItem: nextInvItem,
+          isNewInventory: !matchedInv,
+          historyEntry: invHist,
+          transaction: !isStaff && can('recordExpenses') ? newTx : undefined,
+        });
       }
 
       await recordActivityAndNotify({
@@ -1857,22 +1978,36 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const nextTxs = [newTx, ...transactions];
         for (const b of budgets) {
           const prog = computeBudgetProgress(b, nextTxs);
-          if (prog.alertLevel === '90' || prog.alertLevel === '100' || prog.alertLevel === 'exceeded') {
-            await recordActivityAndNotify(
-              {
-                action: 'Budget threshold reached',
-                category: 'finance',
-                summary: `${b.name} is at ${prog.percentage}% capacity.`,
-                isFinancial: true,
-              },
-              {
-                title: `${b.name} Alert (${prog.percentage}%)`,
-                message: `Spending reached ${formatCurrency(prog.spent, household.currency)} of ${formatCurrency(b.amount, household.currency)}.`,
-                type: 'budget',
-                targetRole: 'non_staff',
-                actionView: 'budget',
-              }
-            );
+          const thresholds = (
+            b.alertThresholds?.length
+              ? b.alertThresholds
+              : household.budgetAlertThresholds?.length
+                ? household.budgetAlertThresholds
+                : [50, 75, 90, 100]
+          )
+            .slice()
+            .sort((x, y) => x - y);
+          const crossed = thresholds.filter((t) => prog.percentage >= t && t >= 75);
+          const highestCrossed = crossed[crossed.length - 1];
+          if (highestCrossed !== undefined || prog.alertLevel === 'exceeded') {
+            const alertTitle = `${b.name} Alert (${prog.percentage}%)`;
+            if (!notifications.some((n) => n.type === 'budget' && n.title === alertTitle)) {
+              await recordActivityAndNotify(
+                {
+                  action: 'Budget threshold reached',
+                  category: 'finance',
+                  summary: `${b.name} reached ${prog.percentage}% capacity.`,
+                  isFinancial: true,
+                },
+                {
+                  title: alertTitle,
+                  message: `Spending reached ${formatCurrency(prog.spent, household.currency)} of ${formatCurrency(b.amount, household.currency)}.`,
+                  type: 'budget',
+                  targetRole: 'non_staff',
+                  actionView: 'budget',
+                }
+              );
+            }
           }
         }
       }
@@ -1891,6 +2026,233 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       recordActivityAndNotify,
       transactions,
       budgets,
+      notifications,
+      pushToast,
+    ]
+  );
+
+  const bulkMoveShoppingPlace: HomeBaseContextValue['bulkMoveShoppingPlace'] = useCallback(
+    async (itemIds, nextPlace) => {
+      if (!household || itemIds.length === 0) return;
+      const targets = shoppingList.filter(
+        (s) => itemIds.includes(s.id) && s.status === 'pending' && (s.shoppingPlace || 'SUPERMARKET') !== nextPlace
+      );
+      if (targets.length === 0) return;
+      const targetIds = new Set(targets.map((t) => t.id));
+      if (isPreviewMode) {
+        commitPreview((prev) => ({
+          ...prev,
+          shoppingList: prev.shoppingList.map((s) =>
+            targetIds.has(s.id) ? { ...s, shoppingPlace: nextPlace } : s
+          ),
+        }));
+      } else {
+        await bulkUpdateShoppingPlaceCloud(household.id, targets, nextPlace);
+      }
+      pushToast(
+        `Moved ${targets.length} item(s) to ${nextPlace === 'MARKET' ? 'Market' : 'Supermarket'} list.`,
+        'info'
+      );
+    },
+    [household, shoppingList, isPreviewMode, commitPreview, pushToast]
+  );
+
+  const bulkRemoveShoppingItems: HomeBaseContextValue['bulkRemoveShoppingItems'] = useCallback(
+    async (itemIds) => {
+      if (!household || itemIds.length === 0) return;
+      const idSet = new Set(itemIds);
+      const count = shoppingList.filter((s) => idSet.has(s.id)).length;
+      if (count === 0) return;
+      if (isPreviewMode) {
+        commitPreview((prev) => ({
+          ...prev,
+          shoppingList: prev.shoppingList.filter((s) => !idSet.has(s.id)),
+        }));
+      } else {
+        await bulkDeleteShoppingItemsCloud(household.id, Array.from(idSet));
+      }
+      pushToast(`Removed ${count} item(s) from shopping list.`, 'info');
+    },
+    [household, shoppingList, isPreviewMode, commitPreview, pushToast]
+  );
+
+  const bulkCompleteShoppingPurchase: HomeBaseContextValue['bulkCompleteShoppingPurchase'] = useCallback(
+    async ({ itemIds, paymentMethod, shoppingPlace, totalOverride, notes }) => {
+      if (!household || !currentMember || itemIds.length === 0) return;
+      const targets = shoppingList.filter((s) => itemIds.includes(s.id) && s.status === 'pending');
+      if (targets.length === 0) return;
+
+      const today = new Date().toISOString().slice(0, 10);
+      const nowIso = new Date().toISOString();
+      const baseEstimates = targets.map((t) => Math.max(0, Math.round(t.estimatedPrice * t.requiredQuantity)));
+      const estSum = baseEstimates.reduce((a, b) => a + b, 0);
+
+      let workingInventory = [...inventory];
+      const updatedShoppingMap = new Map<string, ShoppingListItem>();
+      const newHistories: InventoryHistoryEntry[] = [];
+      const newTxs: Transaction[] = [];
+      let allocatedTotal = 0;
+
+      for (let idx = 0; idx < targets.length; idx++) {
+        const item = targets[idx];
+        const resolvedPlace: ShoppingPlace = shoppingPlace || item.shoppingPlace || 'SUPERMARKET';
+        let actualPrice = baseEstimates[idx];
+        if (typeof totalOverride === 'number' && totalOverride >= 0) {
+          if (idx === targets.length - 1) {
+            actualPrice = Math.max(0, Math.round(totalOverride - allocatedTotal));
+          } else if (estSum > 0) {
+            actualPrice = Math.round((baseEstimates[idx] / estSum) * totalOverride);
+            allocatedTotal += actualPrice;
+          } else {
+            actualPrice = Math.round(totalOverride / targets.length);
+            allocatedTotal += actualPrice;
+          }
+        }
+
+        const updatedShopping: ShoppingListItem = {
+          ...item,
+          shoppingPlace: resolvedPlace,
+          actualPrice,
+          status: 'purchased',
+          purchasedBy: currentMember.uid,
+          purchasedAt: nowIso,
+          notes: notes ?? item.notes,
+        };
+        updatedShoppingMap.set(item.id, updatedShopping);
+
+        const matchedInv =
+          (item.inventoryItemId && workingInventory.find((i) => i.id === item.inventoryItemId)) ||
+          (item.productId && workingInventory.find((i) => i.productId === item.productId)) ||
+          workingInventory.find((i) => normalizeProductToken(i.name) === normalizeProductToken(item.name));
+
+        const qty = item.requiredQuantity;
+        const unitPrice = qty > 0 ? Math.round(actualPrice / qty) : actualPrice;
+        const nextInvQty = Number(((matchedInv?.quantity ?? 0) + qty).toFixed(2));
+        const invId = matchedInv?.id || makeSafeId('inv');
+        const mergedPlaces: ShoppingPlace[] = Array.from(
+          new Set([...(matchedInv?.availablePlaces || []), resolvedPlace])
+        );
+
+        const nextInvItem: InventoryItem = {
+          id: invId,
+          productId: matchedInv?.productId || item.productId,
+          name: matchedInv?.name || item.name,
+          brand: matchedInv?.brand || item.brand,
+          category: matchedInv?.category || item.category,
+          availablePlaces: mergedPlaces,
+          preferredPlace: matchedInv?.preferredPlace || resolvedPlace,
+          quantity: nextInvQty,
+          unit: matchedInv?.unit || item.unit,
+          minStockLevel: matchedInv?.minStockLevel ?? 1,
+          purchasePrice: unitPrice,
+          estimatedValue: Number((nextInvQty * unitPrice).toFixed(2)),
+          purchaseDate: today,
+          expiryDate: matchedInv?.expiryDate,
+          status: computeInventoryStatus({
+            quantity: nextInvQty,
+            minStockLevel: matchedInv?.minStockLevel ?? 1,
+            expiryDate: matchedInv?.expiryDate,
+          }),
+          imageUrl: matchedInv?.imageUrl || item.imageUrl || mapCategoryToDefaultImage(item.category),
+          notes: matchedInv?.notes,
+          lastChangeReason: `Restocked from ${resolvedPlace === 'MARKET' ? 'Market' : 'Supermarket'} purchase`,
+          updatedBy: currentMember.uid,
+          updatedByName: currentMember.displayName,
+          updatedAt: nowIso,
+        };
+
+        workingInventory = matchedInv
+          ? workingInventory.map((w) => (w.id === matchedInv.id ? nextInvItem : w))
+          : [nextInvItem, ...workingInventory];
+
+        const invHist: InventoryHistoryEntry = {
+          id: makeSafeId('ih'),
+          productId: invId,
+          productName: nextInvItem.name,
+          action: 'restocked',
+          delta: qty,
+          previousQty: matchedInv?.quantity ?? 0,
+          newQty: nextInvQty,
+          performedBy: currentMember.uid,
+          performedByName: currentMember.displayName,
+          notes: `Bulk checkout (${resolvedPlace === 'MARKET' ? 'Market' : 'Supermarket'} · ${formatCurrency(actualPrice, household.currency)})`,
+          createdAt: nowIso,
+        };
+        newHistories.push(invHist);
+
+        const catLow = item.category.toLowerCase();
+        const expenseCategory =
+          catLow.includes('cleaning') || catLow.includes('laundry')
+            ? 'Cleaning & Laundry'
+            : catLow.includes('kitchen')
+              ? 'Kitchen Supplies'
+              : catLow.includes('personal') ||
+                  catLow.includes('toiletr') ||
+                  catLow.includes('hair') ||
+                  catLow.includes('oral') ||
+                  catLow.includes('baby') ||
+                  catLow.includes('healthcare')
+                ? 'Personal & Family Care'
+                : 'Groceries';
+
+        const tx: Transaction = {
+          id: makeSafeId('tx'),
+          title: `Purchased ${item.name}`,
+          amount: actualPrice,
+          type: 'expense',
+          category: expenseCategory,
+          shoppingPlace: resolvedPlace,
+          date: today,
+          paymentMethod,
+          description: `Bulk restocked ${qty} ${item.unit} (${resolvedPlace === 'MARKET' ? 'Market' : 'Supermarket'})`,
+          relatedShoppingItemId: item.id,
+          recordedBy: currentMember.uid,
+          recordedByName: currentMember.displayName,
+          createdAt: nowIso,
+        };
+        newTxs.push(tx);
+
+        if (!isPreviewMode) {
+          await completeShoppingPurchaseCloud(household.id, {
+            shoppingItem: updatedShopping,
+            inventoryItem: nextInvItem,
+            isNewInventory: !matchedInv,
+            historyEntry: invHist,
+            transaction: !isStaff && can('recordExpenses') ? tx : undefined,
+          });
+        }
+      }
+
+      if (isPreviewMode) {
+        commitPreview((prev) => ({
+          ...prev,
+          shoppingList: prev.shoppingList.map((s) => updatedShoppingMap.get(s.id) ?? s),
+          inventory: workingInventory,
+          inventoryHistory: [...newHistories, ...prev.inventoryHistory],
+          transactions: isStaff ? prev.transactions : [...newTxs, ...prev.transactions],
+        }));
+      }
+
+      const grandTotal = newTxs.reduce((sum, t) => sum + t.amount, 0);
+      await recordActivityAndNotify({
+        action: 'Completed bulk checkout',
+        category: 'shopping',
+        summary: `Purchased ${targets.length} item(s) for ${formatCurrency(grandTotal, household.currency)} and synced inventory.`,
+        isFinancial: true,
+      });
+
+      pushToast(`Checked out ${targets.length} item(s) and updated pantry & ledger.`, 'success');
+    },
+    [
+      household,
+      currentMember,
+      shoppingList,
+      inventory,
+      isPreviewMode,
+      isStaff,
+      can,
+      commitPreview,
+      recordActivityAndNotify,
       pushToast,
     ]
   );
@@ -2165,26 +2527,40 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         isFinancial: true,
       });
 
-      // Evaluate budgets
+      // Evaluate budgets against configured thresholds
       const nextTxs = [linkedTx, ...transactions];
       for (const b of budgets) {
         const prog = computeBudgetProgress(b, nextTxs);
-        if (prog.alertLevel === '90' || prog.alertLevel === '100' || prog.alertLevel === 'exceeded') {
-          await recordActivityAndNotify(
-            {
-              action: 'Budget threshold reached',
-              category: 'finance',
-              summary: `${b.name} is at ${prog.percentage}% capacity.`,
-              isFinancial: true,
-            },
-            {
-              title: `${b.name} Alert (${prog.percentage}%)`,
-              message: `Spending reached ${formatCurrency(prog.spent, household.currency)} of ${formatCurrency(b.amount, household.currency)}.`,
-              type: 'budget',
-              targetRole: 'non_staff',
-              actionView: 'budget',
-            }
-          );
+        const thresholds = (
+          b.alertThresholds?.length
+            ? b.alertThresholds
+            : household.budgetAlertThresholds?.length
+              ? household.budgetAlertThresholds
+              : [50, 75, 90, 100]
+        )
+          .slice()
+          .sort((x, y) => x - y);
+        const crossed = thresholds.filter((t) => prog.percentage >= t && t >= 75);
+        const highestCrossed = crossed[crossed.length - 1];
+        if (highestCrossed !== undefined || prog.alertLevel === 'exceeded') {
+          const alertTitle = `${b.name} Alert (${prog.percentage}%)`;
+          if (!notifications.some((n) => n.type === 'budget' && n.title === alertTitle)) {
+            await recordActivityAndNotify(
+              {
+                action: 'Budget threshold reached',
+                category: 'finance',
+                summary: `${b.name} is at ${prog.percentage}% capacity.`,
+                isFinancial: true,
+              },
+              {
+                title: alertTitle,
+                message: `Spending reached ${formatCurrency(prog.spent, household.currency)} of ${formatCurrency(b.amount, household.currency)}.`,
+                type: 'budget',
+                targetRole: 'non_staff',
+                actionView: 'budget',
+              }
+            );
+          }
         }
       }
 
@@ -2202,6 +2578,7 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       learnedMatches,
       transactions,
       budgets,
+      notifications,
       isPreviewMode,
       commitPreview,
       recordActivityAndNotify,
@@ -2934,6 +3311,7 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     isAdmin,
     saveInventoryItem,
     adjustInventoryQuantity,
+    recordInventoryConsumption,
     markInventoryUnavailable,
     deleteInventoryItem,
     recordScanSession,
@@ -2941,6 +3319,9 @@ export const HomeBaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     addShoppingItem,
     updateShoppingItem,
     moveShoppingItemPlace,
+    bulkMoveShoppingPlace,
+    bulkCompleteShoppingPurchase,
+    bulkRemoveShoppingItems,
     clearCompletedShopping,
     removeShoppingItem,
     completeShoppingPurchase,

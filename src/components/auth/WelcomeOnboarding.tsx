@@ -70,7 +70,9 @@ export const WelcomeOnboarding: React.FC = () => {
     return (
       <div className="min-h-screen liquid-canvas flex items-center justify-center">
         <div className="glass-panel rounded-3xl px-8 py-7 text-center space-y-3">
-          <div className="h-10 w-10 rounded-2xl bg-[var(--hb-accent-soft)] mx-auto animate-pulse" />
+          <div className="h-10 w-10 rounded-2xl bg-[var(--hb-accent-soft)] border border-[var(--hb-accent)]/25 mx-auto flex items-center justify-center">
+            <div className="h-4 w-4 rounded-full border-2 border-[var(--hb-accent)] border-t-transparent animate-spin" />
+          </div>
           <p className="text-sm font-medium text-[#556070] dark:text-[#98A3B3]">Preparing HomeBase...</p>
         </div>
       </div>
@@ -121,7 +123,7 @@ export const WelcomeOnboarding: React.FC = () => {
                 One fluid glass workspace for your kitchen and family budget.
               </h1>
               <p className="text-base text-[#4B5565] dark:text-[#A5B0C0] leading-relaxed max-w-xl">
-                Track every staple in your pantry, capture shelf photos with offline OCR before dinner, isolate household staff workflows cleanly, and run family finances in Nigerian Naira (₦).
+                Track every staple in your pantry, capture shelf photos with Hybrid AI Vision and offline OCR before dinner, isolate household staff workflows cleanly, and run family finances in Nigerian Naira (₦).
               </p>
             </div>
 
@@ -592,11 +594,11 @@ export const WelcomeOnboarding: React.FC = () => {
               <ul className="space-y-2.5 text-xs text-[#4B5565] dark:text-[#A5B0C0]">
                 <li className="flex items-start gap-2">
                   <Check className="h-4 w-4 text-[var(--hb-accent)] shrink-0 mt-0.5" />
-                  <span>Photograph a pantry shelf or upload an image anytime—no AI needed.</span>
+                  <span>Photograph a pantry shelf or upload an image anytime—with instant offline OCR fallback if offline.</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="h-4 w-4 text-[var(--hb-accent)] shrink-0 mt-0.5" />
-                  <span>Offline OCR matches visible labels against your recorded kitchen stock.</span>
+                  <span>Hybrid AI Vision & local OCR match visible labels against your recorded kitchen stock.</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <ShieldCheck className="h-4 w-4 text-[var(--hb-accent)] shrink-0 mt-0.5" />
