@@ -1,4 +1,4 @@
-import type { InventoryItem, InventoryStatus, ShoppingListItem } from '../types/homebase';
+import type { InventoryItem, InventoryStatus, ShoppingListItem, ShoppingPlace } from '../types/homebase';
 
 export function computeInventoryStatus(
   item: Pick<InventoryItem, 'quantity' | 'minStockLevel' | 'expiryDate'>,
@@ -58,13 +58,36 @@ export const INVENTORY_STATUS_META: Record<
 
 export function mapCategoryToDefaultImage(category: string): string {
   const c = category.toLowerCase();
-  if (c.includes('rice') || c.includes('grain') || c.includes('oil') || c.includes('pasta') || c.includes('breakfast')) {
+  if (
+    c.includes('rice') ||
+    c.includes('grain') ||
+    c.includes('bean') ||
+    c.includes('flour') ||
+    c.includes('oil') ||
+    c.includes('pasta') ||
+    c.includes('cereal') ||
+    c.includes('breakfast')
+  ) {
     return '/src/assets/images/cat_grains_oil_1796509582558.jpg';
   }
-  if (c.includes('fruit') || c.includes('vegetable') || c.includes('meat') || c.includes('fish')) {
+  if (c.includes('fruit') || c.includes('vegetable') || c.includes('tuber') || c.includes('root')) {
     return '/src/assets/images/cat_produce_fresh_1796509582999.jpg';
   }
-  if (c.includes('dairy') || c.includes('bread') || c.includes('bakery') || c.includes('beverage')) {
+  if (
+    c.includes('dairy') ||
+    c.includes('egg') ||
+    c.includes('bread') ||
+    c.includes('bakery') ||
+    c.includes('beverage') ||
+    c.includes('water') ||
+    c.includes('drink') ||
+    c.includes('juice') ||
+    c.includes('malt') ||
+    c.includes('tea') ||
+    c.includes('coffee') ||
+    c.includes('snack') ||
+    c.includes('biscuit')
+  ) {
     return '/src/assets/images/cat_dairy_bakery_1796509583540.jpg';
   }
   return '/src/assets/images/cat_spices_canned_1796509583193.jpg';
@@ -72,18 +95,26 @@ export function mapCategoryToDefaultImage(category: string): string {
 
 export function findDuplicateShoppingItem(
   items: ShoppingListItem[],
-  candidateName: string
+  candidateName: string,
+  shoppingPlace?: ShoppingPlace
 ): ShoppingListItem | undefined {
   const normalized = candidateName.trim().toLowerCase();
-  return items.find(
-    (item) => item.status === 'pending' && item.name.trim().toLowerCase() === normalized
-  );
+  return items.find((item) => {
+    if (item.status !== 'pending') return false;
+    if (item.name.trim().toLowerCase() !== normalized) return false;
+    if (shoppingPlace && item.shoppingPlace && item.shoppingPlace !== shoppingPlace) return false;
+    return true;
+  });
 }
 
 export function computeShoppingSummary(items: ShoppingListItem[]) {
   const totalItems = items.length;
   const purchasedItems = items.filter((i) => i.status === 'purchased').length;
   const remainingItems = items.filter((i) => i.status === 'pending').length;
+  const marketPending = items.filter((i) => i.status === 'pending' && i.shoppingPlace === 'MARKET').length;
+  const supermarketPending = items.filter(
+    (i) => i.status === 'pending' && (!i.shoppingPlace || i.shoppingPlace === 'SUPERMARKET')
+  ).length;
   const estimatedTotal = items
     .filter((i) => i.status === 'pending')
     .reduce((sum, i) => sum + i.estimatedPrice * i.requiredQuantity, 0);
@@ -95,6 +126,8 @@ export function computeShoppingSummary(items: ShoppingListItem[]) {
     totalItems,
     purchasedItems,
     remainingItems,
+    marketPending,
+    supermarketPending,
     estimatedTotal,
     actualTotal,
   };

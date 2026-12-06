@@ -109,7 +109,8 @@ test('shopping duplicate detection and staff financial insight isolation', () =>
     {
       id: 's1',
       name: 'Kings Cooking Oil',
-      category: 'Cooking oils',
+      category: 'Cooking Oils',
+      shoppingPlace: 'SUPERMARKET',
       requiredQuantity: 2,
       unit: 'bottles',
       estimatedPrice: 4500,
@@ -348,4 +349,216 @@ test('family member deduplication, invite linking, and removal permissions behav
   assert.equal(sanitizedStaff.useScanner, true);
   assert.equal(Object.keys(sanitizedStaff).length, 7);
 });
+
+test('Level 1 Shopping Places and Level 2 Product Categories remain strictly separated and Meat & Poultry is excluded', async () => {
+  const { DEFAULT_PRODUCT_CATEGORIES, SHOPPING_PLACES } = await import('../types/homebase');
+  const { DEFAULT_CATALOGUE_PRODUCTS } = await import('../data/productCatalogue');
+  const { validateNewCategoryName, mergeProductCategories } = await import('./catalogue');
+
+  assert.deepEqual(
+    SHOPPING_PLACES.map((p) => p.id),
+    ['MARKET', 'SUPERMARKET']
+  );
+
+  // Market & Supermarket must never exist in Level 2 categories
+  assert.equal(
+    DEFAULT_PRODUCT_CATEGORIES.some((c) => ['market', 'supermarket', 'meat and poultry'].includes(c.name.toLowerCase())),
+    false
+  );
+  assert.equal(
+    DEFAULT_CATALOGUE_PRODUCTS.some((p) => p.category.toLowerCase().includes('meat')),
+    false
+  );
+
+  // Admin category validation blocks duplicates, Level 1 place names, and Meat & Poultry
+  const merged = mergeProductCategories([]);
+  assert.equal(validateNewCategoryName('Market', merged).valid, false);
+  assert.equal(validateNewCategoryName('supermarket', merged).valid, false);
+  assert.equal(validateNewCategoryName('Meat and Poultry', merged).valid, false);
+  assert.equal(validateNewCategoryName('Vegetables', merged).valid, false);
+  assert.equal(validateNewCategoryName('Organic Pantry', merged).valid, true);
+});
+
+test('unified catalogue products support both places, Nigerian aliases, duplicate alerts, and learned matching', async () => {
+  const { DEFAULT_CATALOGUE_PRODUCTS } = await import('../data/productCatalogue');
+  const {
+    findPotentialDuplicateProducts,
+    searchCatalogueProducts,
+    matchReceiptLineToCatalogue,
+    detectDuplicateReceipts,
+    reconcileReceiptTotals,
+  } = await import('./catalogue');
+
+  // Shared products like Palm oil appear once in the catalogue serving BOTH Market and Supermarket
+  const palmOilRecords = DEFAULT_CATALOGUE_PRODUCTS.filter((p) => p.name.toLowerCase() === 'palm oil');
+  assert.equal(palmOilRecords.length, 1);
+  assert.deepEqual([...palmOilRecords[0].availablePlaces].sort(), ['MARKET', 'SUPERMARKET']);
+  const palmOilSearch = searchCatalogueProducts(DEFAULT_CATALOGUE_PRODUCTS, { query: 'Palm oil' });
+  assert.ok(palmOilSearch.some((p) => p.id === 'cat-palm-oil'));
+
+  // Alias search finds Oloyin and Atarodo
+  assert.equal(searchCatalogueProducts(DEFAULT_CATALOGUE_PRODUCTS, { query: 'Oloyin', place: 'MARKET' })[0]?.id, 'cat-honey-beans');
+  assert.equal(searchCatalogueProducts(DEFAULT_CATALOGUE_PRODUCTS, { query: 'Atarodo', place: 'MARKET' })[0]?.id, 'cat-scotch-bonnet');
+
+  // Potential duplicate product guard
+  assert.ok(findPotentialDuplicateProducts(DEFAULT_CATALOGUE_PRODUCTS, 'Peak Milk', 'Peak').length >= 1);
+
+  // Receipt matching: learned alias + fuzzy product match
+  const learnedMatch = matchReceiptLineToCatalogue(
+    'DEVON OIL 3L JERRY',
+    DEFAULT_CATALOGUE_PRODUCTS,
+    [
+      {
+        id: 'lm-test',
+        rawText: 'DEVON OIL 3L JERRY',
+        normalizedText: 'devon oil 3l jerry',
+        productId: 'cat-vegetable-oil',
+        productName: 'Vegetable oil',
+        category: 'Cooking Oils',
+        shoppingPlace: 'SUPERMARKET',
+        unit: 'bottles',
+        useCount: 2,
+      },
+    ],
+    'SUPERMARKET'
+  );
+  assert.equal(learnedMatch.matchedBy, 'learned');
+  assert.equal(learnedMatch.product?.id, 'cat-vegetable-oil');
+
+  const fuzzyMatch = matchReceiptLineToCatalogue('ARIEL DETERGENT', DEFAULT_CATALOGUE_PRODUCTS, [], 'SUPERMARKET');
+  assert.equal(fuzzyMatch.product?.id, 'cat-ariel-detergent');
+  assert.equal(fuzzyMatch.suggestedCategory, 'Laundry Products');
+
+  // Receipt reconciliation & duplicate detection
+  const rec = reconcileReceiptTotals({
+    items: [{ totalPrice: 12000 }, { totalPrice: 8000 }],
+    discounts: 500,
+    vat: 1500,
+    finalTotal: 21000,
+  });
+  assert.equal(rec.calculatedItemsTotal, 20000);
+  assert.equal(rec.expectedWithAdjustments, 21000);
+  assert.equal(rec.hasMismatch, false);
+
+  const dup = detectDuplicateReceipts(
+    {
+      merchant: 'Shoprite Ikeja',
+      receiptDate: '2026-12-06',
+      totalAmount: 21000,
+      receiptNumber: 'SR-991',
+      imageHashes: ['hash-abc'],
+    },
+    [
+      {
+        id: 'r-existing',
+        merchant: 'Shoprite Ikeja',
+        receiptDate: '2026-12-06',
+        receiptNumber: 'SR-991',
+        documentKind: 'supermarket_receipt',
+        transactionType: 'expense',
+        shoppingPlace: 'SUPERMARKET',
+        currency: 'NGN',
+        paymentMethod: 'Card',
+        subtotal: 20000,
+        discounts: 0,
+        tax: 0,
+        vat: 1000,
+        deliveryCharges: 0,
+        serviceCharges: 0,
+        totalAmount: 21000,
+        calculatedItemsTotal: 21000,
+        reconciliationDelta: 0,
+        imageHashes: ['hash-abc'],
+        pageAssetIds: [],
+        items: [],
+        recordedBy: 'u1',
+        recordedByName: 'Ada',
+        createdAt: '2026-12-06T10:00:00Z',
+      },
+    ]
+  );
+  assert.ok(dup);
+});
+
+test('Market vs Supermarket analytics and combined Place x Category breakdown avoid double-counting', async () => {
+  const {
+    computeShoppingPlaceAnalytics,
+    computeProductCategoryAnalytics,
+    computeProductPurchaseInsights,
+  } = await import('./finance');
+
+  const receipts = [
+    {
+      id: 'rec-m1',
+      linkedTransactionId: 'tx-m1',
+      receiptDate: '2026-12-05',
+      shoppingPlace: 'MARKET' as const,
+      totalAmount: 30000,
+      transactionType: 'expense' as const,
+      items: [
+        { productName: 'Local rice', category: 'Rice and Pasta', quantity: 10, unitPrice: 2200, totalPrice: 22000, shoppingPlace: 'MARKET' as const },
+        { productName: 'Fresh tomatoes', category: 'Vegetables', quantity: 5, unitPrice: 1600, totalPrice: 8000, shoppingPlace: 'MARKET' as const },
+      ],
+    },
+    {
+      id: 'rec-s1',
+      linkedTransactionId: 'tx-s1',
+      receiptDate: '2026-12-06',
+      shoppingPlace: 'SUPERMARKET' as const,
+      totalAmount: 15000,
+      transactionType: 'expense' as const,
+      items: [
+        { productName: 'Peak milk', category: 'Dairy and Eggs', quantity: 10, unitPrice: 950, totalPrice: 9500, shoppingPlace: 'SUPERMARKET' as const },
+        { productName: 'Ariel detergent', category: 'Laundry Products', quantity: 1, unitPrice: 5500, totalPrice: 5500, shoppingPlace: 'SUPERMARKET' as const },
+      ],
+    },
+  ];
+
+  const txs: Transaction[] = [
+    {
+      id: 'tx-m1',
+      title: 'Mile 12 Market',
+      amount: 30000,
+      type: 'expense',
+      category: 'Groceries',
+      shoppingPlace: 'MARKET',
+      receiptId: 'rec-m1',
+      date: '2026-12-05',
+      paymentMethod: 'Cash',
+      recordedBy: 'u1',
+      recordedByName: 'Ada',
+    },
+    {
+      id: 'tx-s1',
+      title: 'Shoprite',
+      amount: 15000,
+      type: 'expense',
+      category: 'Groceries',
+      shoppingPlace: 'SUPERMARKET',
+      receiptId: 'rec-s1',
+      date: '2026-12-06',
+      paymentMethod: 'Card',
+      recordedBy: 'u1',
+      recordedByName: 'Ada',
+    },
+  ];
+
+  const placeSummary = computeShoppingPlaceAnalytics(txs, receipts);
+  assert.equal(placeSummary.marketSpend, 30000);
+  assert.equal(placeSummary.supermarketSpend, 15000);
+  assert.equal(placeSummary.totalExpense, 45000); // Zero double-counting!
+
+  const allCats = computeProductCategoryAnalytics(txs, receipts, 'ALL');
+  assert.equal(allCats.reduce((s, c) => s + c.amount, 0), 45000);
+
+  const superCats = computeProductCategoryAnalytics(txs, receipts, 'SUPERMARKET');
+  assert.equal(superCats.length, 2);
+  assert.equal(superCats[0].category, 'Dairy and Eggs');
+  assert.equal(superCats[0].amount, 9500);
+
+  const insights = computeProductPurchaseInsights(receipts);
+  assert.equal(insights.length, 4);
+  assert.equal(insights.find((i) => i.productName === 'Peak milk')?.preferredPlace, 'SUPERMARKET');
+});
+
 

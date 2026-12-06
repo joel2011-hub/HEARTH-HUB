@@ -69,13 +69,70 @@
       },
       "required": ["id", "householdId", "householdName", "email", "role", "permissions", "status", "invitedBy", "createdAt", "updatedAt"]
     },
-    "InventoryItem": {
-      "title": "InventoryItem",
-      "description": "Tracked kitchen product with stock thresholds, pricing, and expiry status.",
+    "CustomCategory": {
+      "title": "CustomCategory",
+      "description": "Admin-defined household Level 2 product category (strictly separate from Market/Supermarket places).",
       "type": "object",
       "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "group": { "type": "string", "enum": ["Food and Grocery", "Drinks and Snacks", "Household Products", "Personal and Family Care"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "group", "createdBy", "createdAt"]
+    },
+    "CatalogProduct": {
+      "title": "CatalogProduct",
+      "description": "Unified Market/Supermarket product catalogue item with available places and default unit.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "availablePlaces": { "type": "array" },
+        "brand": { "type": "string", "maxLength": 100 },
+        "defaultUnit": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "alternativeNames": { "type": "array" },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "estimatedPrice": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "isCustom": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "availablePlaces", "defaultUnit", "isActive", "createdAt", "updatedAt"]
+    },
+    "LearnedProductMatch": {
+      "title": "LearnedProductMatch",
+      "description": "Household receipt line-item alias learning memory mapped to unified catalogue products.",
+      "type": "object",
+      "properties": {
+        "rawText": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "normalizedText": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "shoppingPlace": { "type": "string", "enum": ["MARKET", "SUPERMARKET"] },
+        "unit": { "type": "string", "maxLength": 30 },
+        "useCount": { "type": "number" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["rawText", "normalizedText", "productName", "category", "useCount", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Tracked household inventory product with unified identity across shopping places, stock thresholds, pricing, and expiry status.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "brand": { "type": "string", "maxLength": 100 },
         "category": { "type": "string", "maxLength": 60 },
+        "availablePlaces": { "type": "array" },
+        "preferredPlace": { "type": "string", "enum": ["MARKET", "SUPERMARKET"] },
         "quantity": { "type": "number" },
         "unit": { "type": "string", "maxLength": 30 },
         "minStockLevel": { "type": "number" },
@@ -87,6 +144,7 @@
         "imageUrl": { "type": "string", "maxLength": 500 },
         "barcode": { "type": "string", "maxLength": 64 },
         "notes": { "type": "string", "maxLength": 500 },
+        "lastChangeReason": { "type": "string", "maxLength": 120 },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedByName": { "type": "string", "maxLength": 100 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -135,11 +193,14 @@
     },
     "ShoppingListItem": {
       "title": "ShoppingListItem",
-      "description": "Item queued for household purchase, linked to inventory and budget transactions on checkout.",
+      "description": "Item queued for household purchase assigned to Market or Supermarket, linked to inventory and budget transactions on checkout.",
       "type": "object",
       "properties": {
+        "productId": { "type": "string", "maxLength": 128 },
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "brand": { "type": "string", "maxLength": 100 },
         "category": { "type": "string", "maxLength": 60 },
+        "shoppingPlace": { "type": "string", "enum": ["MARKET", "SUPERMARKET"] },
         "imageUrl": { "type": "string", "maxLength": 500 },
         "requiredQuantity": { "type": "number" },
         "unit": { "type": "string", "maxLength": 30 },
@@ -149,7 +210,7 @@
         "status": { "type": "string", "enum": ["pending", "purchased", "unavailable"] },
         "addedBy": { "type": "string", "maxLength": 128 },
         "addedByName": { "type": "string", "maxLength": 100 },
-        "source": { "type": "string", "enum": ["scanner", "inventory", "manual"] },
+        "source": { "type": "string", "enum": ["scanner", "inventory", "manual", "catalogue"] },
         "inventoryItemId": { "type": "string", "maxLength": 128 },
         "notes": { "type": "string", "maxLength": 400 },
         "purchasedBy": { "type": "string", "maxLength": 128 },
@@ -168,6 +229,8 @@
         "amount": { "type": "number" },
         "type": { "type": "string", "enum": ["income", "expense"] },
         "category": { "type": "string", "maxLength": 60 },
+        "shoppingPlace": { "type": "string", "enum": ["MARKET", "SUPERMARKET"] },
+        "receiptId": { "type": "string", "maxLength": 128 },
         "date": { "type": "string", "maxLength": 32 },
         "paymentMethod": { "type": "string", "maxLength": 50 },
         "description": { "type": "string", "maxLength": 500 },
@@ -180,6 +243,59 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "amount", "type", "category", "date", "paymentMethod", "recordedBy", "recordedByName", "createdAt", "updatedAt"]
+    },
+    "ReceiptRecord": {
+      "title": "ReceiptRecord",
+      "description": "Structured itemized household receipt or invoice linked cleanly to a single financial transaction (non-staff only).",
+      "type": "object",
+      "properties": {
+        "merchant": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "receiptDate": { "type": "string", "maxLength": 32 },
+        "receiptTime": { "type": "string", "maxLength": 20 },
+        "receiptNumber": { "type": "string", "maxLength": 80 },
+        "transactionReference": { "type": "string", "maxLength": 120 },
+        "documentKind": { "type": "string", "enum": ["market_receipt", "supermarket_receipt", "general_expense", "income_receipt", "invoice", "bank_transfer", "other"] },
+        "transactionType": { "type": "string", "enum": ["income", "expense"] },
+        "shoppingPlace": { "type": "string", "enum": ["MARKET", "SUPERMARKET"] },
+        "currency": { "type": "string", "enum": ["NGN", "USD", "GBP", "EUR"] },
+        "paymentMethod": { "type": "string", "maxLength": 50 },
+        "subtotal": { "type": "number" },
+        "discounts": { "type": "number" },
+        "tax": { "type": "number" },
+        "vat": { "type": "number" },
+        "deliveryCharges": { "type": "number" },
+        "serviceCharges": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "calculatedItemsTotal": { "type": "number" },
+        "reconciliationDelta": { "type": "number" },
+        "rawExtractedText": { "type": "string", "maxLength": 15000 },
+        "imageHashes": { "type": "array" },
+        "pageAssetIds": { "type": "array" },
+        "linkedTransactionId": { "type": "string", "maxLength": 128 },
+        "items": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "recordedBy": { "type": "string", "maxLength": 128 },
+        "recordedByName": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["merchant", "receiptDate", "documentKind", "transactionType", "currency", "paymentMethod", "totalAmount", "calculatedItemsTotal", "reconciliationDelta", "imageHashes", "pageAssetIds", "items", "recordedBy", "recordedByName", "createdAt", "updatedAt"]
+    },
+    "ReceiptImageAsset": {
+      "title": "ReceiptImageAsset",
+      "description": "Compressed receipt page image asset stored separately from lightweight receipt metadata (non-staff only).",
+      "type": "object",
+      "properties": {
+        "receiptId": { "type": "string", "maxLength": 128 },
+        "pageIndex": { "type": "number" },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"] },
+        "dataUrl": { "type": "string", "maxLength": 750000 },
+        "sha256": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["receiptId", "pageIndex", "mimeType", "dataUrl", "sha256", "createdBy", "createdAt", "updatedAt"]
     },
     "Budget": {
       "title": "Budget",
@@ -285,6 +401,18 @@
       "schema": { "$ref": "#/entities/HouseholdMember" },
       "description": "Household membership and RBAC permissions."
     },
+    "/households/{householdId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/CustomCategory" },
+      "description": "Admin-defined household Level 2 product categories."
+    },
+    "/households/{householdId}/catalogProducts/{productId}": {
+      "schema": { "$ref": "#/entities/CatalogProduct" },
+      "description": "Unified household Market and Supermarket product catalogue."
+    },
+    "/households/{householdId}/learnedMatches/{matchId}": {
+      "schema": { "$ref": "#/entities/LearnedProductMatch" },
+      "description": "Receipt line-item alias memory mapped to unified catalogue products (non-staff only)."
+    },
     "/households/{householdId}/inventory/{itemId}": {
       "schema": { "$ref": "#/entities/InventoryItem" },
       "description": "Kitchen inventory items."
@@ -299,11 +427,19 @@
     },
     "/households/{householdId}/shoppingList/{itemId}": {
       "schema": { "$ref": "#/entities/ShoppingListItem" },
-      "description": "Household shopping list items."
+      "description": "Household shopping list items segregated by Market/Supermarket place."
     },
     "/households/{householdId}/transactions/{txId}": {
       "schema": { "$ref": "#/entities/Transaction" },
       "description": "Household financial transactions (non-staff only)."
+    },
+    "/households/{householdId}/receipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/ReceiptRecord" },
+      "description": "Itemized household receipt metadata and line items (non-staff only)."
+    },
+    "/households/{householdId}/receiptAssets/{assetId}": {
+      "schema": { "$ref": "#/entities/ReceiptImageAsset" },
+      "description": "Compressed receipt page images linked from ReceiptRecord (non-staff only)."
     },
     "/households/{householdId}/budgets/{budgetId}": {
       "schema": { "$ref": "#/entities/Budget" },

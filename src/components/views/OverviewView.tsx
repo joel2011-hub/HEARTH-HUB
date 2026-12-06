@@ -9,8 +9,8 @@ import {
   Receipt,
   ShoppingBag,
   SlidersHorizontal,
+  Store,
   TrendingUp,
-  Upload,
   Wallet,
 } from 'lucide-react';
 import { useHomeBase } from '../../context/HomeBaseContext';
@@ -130,10 +130,10 @@ export const OverviewView: React.FC = () => {
             <Button
               size="lg"
               variant="outline"
-              onClick={() => setActiveView('scanner')}
-              icon={<Upload className="h-4 w-4" />}
+              onClick={() => setActiveView('catalogue')}
+              icon={<Store className="h-4 w-4" />}
             >
-              Upload Photograph
+              Market & Supermarket
             </Button>
           </div>
         </div>
@@ -305,14 +305,33 @@ export const OverviewView: React.FC = () => {
               Household Pulse
             </h2>
           </div>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setCustomizeOpen(true)}
-            icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
-          >
-            Customize Widgets
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {canRecordFinances && (
+              <Button
+                size="sm"
+                onClick={() => setFinanceScannerOpen(true)}
+                icon={<Receipt className="h-3.5 w-3.5" />}
+              >
+                Scan Receipt
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setActiveView('catalogue')}
+              icon={<Store className="h-3.5 w-3.5" />}
+            >
+              Market & Supermarket
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setCustomizeOpen(true)}
+              icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
+            >
+              Customize Widgets
+            </Button>
+          </div>
         </div>
 
         {/* Unified Spatial Key Figures Strip */}
@@ -376,7 +395,7 @@ export const OverviewView: React.FC = () => {
                 />
               </p>
               <p className="text-[11px] text-[#556070] dark:text-[#98A3B3] mt-0.5">
-                {shoppingSummary.remainingItems} pending item(s)
+                {shoppingSummary.marketPending} Market · {shoppingSummary.supermarketPending} Supermarket
               </p>
             </div>
             <Button

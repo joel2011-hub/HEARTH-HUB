@@ -39,6 +39,7 @@ const DEFAULT_PREFS: NotifPreferences = {
 
 const VIEW_LABELS: Record<NavSection, string> = {
   overview: 'Overview',
+  catalogue: 'Market & Supermarket',
   inventory: 'Kitchen Inventory',
   scanner: 'AI Scanner',
   shopping: 'Shopping List',

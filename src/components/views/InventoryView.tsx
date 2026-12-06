@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   History,
   LayoutGrid,
   List,
@@ -13,7 +14,14 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useHomeBase } from '../../context/HomeBaseContext';
-import { KITCHEN_CATEGORIES, type InventoryItem, type InventoryStatus } from '../../types/homebase';
+import {
+  MEASUREMENT_UNITS,
+  PRODUCT_CATEGORY_GROUPS,
+  type InventoryItem,
+  type InventoryStatus,
+  type ShoppingPlace,
+} from '../../types/homebase';
+import { searchCatalogueProducts } from '../../utils/catalogue';
 import { formatCurrency, formatDisplayDate } from '../../utils/finance';
 import { INVENTORY_STATUS_META, mapCategoryToDefaultImage } from '../../utils/inventory';
 import { Button } from '../ui/Button';
@@ -24,6 +32,8 @@ export const InventoryView: React.FC = () => {
   const {
     inventory,
     inventoryHistory,
+    catalogProducts,
+    productCategories,
     household,
     can,
     saveInventoryItem,
@@ -38,6 +48,7 @@ export const InventoryView: React.FC = () => {
   const canEdit = can('editInventory');
 
   const [search, setSearch] = useState('');
+  const [placeFilter, setPlaceFilter] = useState<'ALL' | ShoppingPlace>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
   const [statusFilter, setStatusFilter] = useState<'all' | InventoryStatus>('all');
   const [sortBy, setSortBy] = useState<'name' | 'quantity' | 'expiry'>('name');
@@ -50,38 +61,65 @@ export const InventoryView: React.FC = () => {
   const [saving, setSaving] = useState(false);
 
   // Form State
+  const [productId, setProductId] = useState<string | undefined>(undefined);
   const [name, setName] = useState('');
-  const [category, setCategory] = useState<string>(KITCHEN_CATEGORIES[0]);
+  const [brand, setBrand] = useState('');
+  const [category, setCategory] = useState<string>(productCategories[0]?.name || 'Grains and Staples');
+  const [availablePlaces, setAvailablePlaces] = useState<ShoppingPlace[]>(['MARKET', 'SUPERMARKET']);
+  const [preferredPlace, setPreferredPlace] = useState<ShoppingPlace>('SUPERMARKET');
   const [quantity, setQuantity] = useState('1');
-  const [unit, setUnit] = useState('units');
+  const [unit, setUnit] = useState('kg');
   const [minStockLevel, setMinStockLevel] = useState('1');
   const [purchasePrice, setPurchasePrice] = useState('2500');
   const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().slice(0, 10));
   const [expiryDate, setExpiryDate] = useState('');
   const [barcode, setBarcode] = useState('');
   const [notes, setNotes] = useState('');
+  const [lastChangeReason, setLastChangeReason] = useState('Restocked');
   const [formError, setFormError] = useState('');
+
+  const quickFillSuggestions = useMemo(() => {
+    if (!formOpen || editingItem || name.trim().length < 2) return [];
+    return searchCatalogueProducts(catalogProducts, { query: name }).slice(0, 5);
+  }, [formOpen, editingItem, name, catalogProducts]);
+
+  const kpiStats = useMemo(() => {
+    const available = inventory.filter((i) => i.status === 'available').length;
+    const runningLow = inventory.filter((i) => i.status === 'running_low').length;
+    const outOfStock = inventory.filter((i) => i.status === 'out_of_stock').length;
+    const expiring = inventory.filter((i) => i.status === 'expiring_soon' || i.status === 'expired').length;
+    return { total: inventory.length, available, runningLow, outOfStock, expiring };
+  }, [inventory]);
 
   const openAddModal = () => {
     setEditingItem(null);
+    setProductId(undefined);
     setName('');
-    setCategory(KITCHEN_CATEGORIES[0]);
+    setBrand('');
+    setCategory(productCategories[0]?.name || 'Grains and Staples');
+    setAvailablePlaces(['MARKET', 'SUPERMARKET']);
+    setPreferredPlace('SUPERMARKET');
     setQuantity('1');
-    setUnit('units');
+    setUnit('kg');
     setMinStockLevel('1');
     setPurchasePrice('2500');
     setPurchaseDate(new Date().toISOString().slice(0, 10));
     setExpiryDate('');
     setBarcode('');
     setNotes('');
+    setLastChangeReason('Restocked');
     setFormError('');
     setFormOpen(true);
   };
 
   const openEditModal = (item: InventoryItem) => {
     setEditingItem(item);
+    setProductId(item.productId);
     setName(item.name);
+    setBrand(item.brand || '');
     setCategory(item.category);
+    setAvailablePlaces(item.availablePlaces?.length ? item.availablePlaces : ['SUPERMARKET']);
+    setPreferredPlace(item.preferredPlace || item.availablePlaces?.[0] || 'SUPERMARKET');
     setQuantity(String(item.quantity));
     setUnit(item.unit);
     setMinStockLevel(String(item.minStockLevel));
@@ -90,8 +128,21 @@ export const InventoryView: React.FC = () => {
     setExpiryDate(item.expiryDate || '');
     setBarcode(item.barcode || '');
     setNotes(item.notes || '');
+    setLastChangeReason(item.lastChangeReason || 'Count Correction');
     setFormError('');
     setFormOpen(true);
+  };
+
+  const handleTogglePlace = (place: ShoppingPlace) => {
+    setAvailablePlaces((prev) => {
+      if (prev.includes(place)) {
+        if (prev.length === 1) return prev;
+        const next = prev.filter((p) => p !== place);
+        if (!next.includes(preferredPlace)) setPreferredPlace(next[0]);
+        return next;
+      }
+      return [...prev, place];
+    });
   };
 
   const handleSaveForm = async (e: React.FormEvent) => {
@@ -120,10 +171,14 @@ export const InventoryView: React.FC = () => {
     try {
       await saveInventoryItem({
         id: editingItem?.id,
+        productId,
         name: name.trim(),
+        brand: brand.trim() || undefined,
         category,
+        availablePlaces,
+        preferredPlace: availablePlaces.includes(preferredPlace) ? preferredPlace : availablePlaces[0],
         quantity: qtyNum,
-        unit: unit.trim() || 'units',
+        unit: unit.trim() || 'pieces',
         minStockLevel: minNum,
         purchasePrice: priceNum,
         estimatedValue: Number((qtyNum * priceNum).toFixed(2)),
@@ -131,6 +186,7 @@ export const InventoryView: React.FC = () => {
         expiryDate: expiryDate || undefined,
         barcode: barcode.trim() || undefined,
         notes: notes.trim() || undefined,
+        lastChangeReason: editingItem ? lastChangeReason : 'Initial Stock Added',
         imageUrl: editingItem?.imageUrl || mapCategoryToDefaultImage(category),
       });
       setFormOpen(false);
@@ -143,9 +199,21 @@ export const InventoryView: React.FC = () => {
     const q = search.trim().toLowerCase();
     return inventory
       .filter((item) => {
+        if (placeFilter !== 'ALL') {
+          const places = item.availablePlaces?.length ? item.availablePlaces : item.preferredPlace ? [item.preferredPlace] : [];
+          if (places.length > 0 && !places.includes(placeFilter)) return false;
+          if (places.length === 0) return false;
+        }
         if (categoryFilter !== 'All' && item.category !== categoryFilter) return false;
         if (statusFilter !== 'all' && item.status !== statusFilter) return false;
-        if (q && !item.name.toLowerCase().includes(q) && !item.category.toLowerCase().includes(q)) return false;
+        if (
+          q &&
+          !item.name.toLowerCase().includes(q) &&
+          !item.category.toLowerCase().includes(q) &&
+          !(item.brand || '').toLowerCase().includes(q)
+        ) {
+          return false;
+        }
         return true;
       })
       .sort((a, b) => {
@@ -153,7 +221,7 @@ export const InventoryView: React.FC = () => {
         if (sortBy === 'expiry') return (a.expiryDate || '9999-12-31').localeCompare(b.expiryDate || '9999-12-31');
         return a.name.localeCompare(b.name);
       });
-  }, [inventory, search, categoryFilter, statusFilter, sortBy]);
+  }, [inventory, search, placeFilter, categoryFilter, statusFilter, sortBy]);
 
   const totalValue = inventory.reduce((s, i) => s + i.estimatedValue, 0);
 
@@ -163,11 +231,11 @@ export const InventoryView: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-xs font-mono uppercase tracking-[0.12em] text-[#556070] dark:text-[#98A3B3]">
-            {inventory.length} products · Est. stock value{' '}
+            Unified Household Stock · Est. pantry value{' '}
             <AnimatedNumber value={totalValue} formatter={(v) => formatCurrency(v, currency)} />
           </p>
           <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#0E131B] dark:text-[#F4F6FA] mt-0.5">
-            Kitchen Pantry & Supplies
+            Household Inventory & Pantry
           </h2>
         </div>
         {canEdit && (
@@ -177,10 +245,64 @@ export const InventoryView: React.FC = () => {
         )}
       </div>
 
+      {/* Stock Dashboard Summary Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+        <button
+          type="button"
+          onClick={() => setStatusFilter('all')}
+          className={`rounded-[22px] glass-panel p-4 text-left cursor-pointer transition-all ${
+            statusFilter === 'all' ? 'ring-2 ring-[var(--hb-accent)]' : ''
+          }`}
+        >
+          <p className="text-xs text-[#556070] dark:text-[#98A3B3]">Total Tracked</p>
+          <p className="font-mono text-2xl font-bold tabular-nums mt-0.5">{kpiStats.total}</p>
+        </button>
+        <button
+          type="button"
+          onClick={() => setStatusFilter('available')}
+          className={`rounded-[22px] glass-panel p-4 text-left cursor-pointer transition-all ${
+            statusFilter === 'available' ? 'ring-2 ring-[var(--hb-accent)]' : ''
+          }`}
+        >
+          <p className="text-xs text-[#1F4E3D] dark:text-[#6EE7B7]">In Stock</p>
+          <p className="font-mono text-2xl font-bold tabular-nums text-[var(--hb-accent)] mt-0.5">{kpiStats.available}</p>
+        </button>
+        <button
+          type="button"
+          onClick={() => setStatusFilter('running_low')}
+          className={`rounded-[22px] glass-panel p-4 text-left cursor-pointer transition-all ${
+            statusFilter === 'running_low' ? 'ring-2 ring-[#D97706]' : ''
+          }`}
+        >
+          <p className="text-xs text-[#9A5B13] dark:text-[#FBBF24]">Running Low</p>
+          <p className="font-mono text-2xl font-bold tabular-nums text-[#D97706] mt-0.5">{kpiStats.runningLow}</p>
+        </button>
+        <button
+          type="button"
+          onClick={() => setStatusFilter('out_of_stock')}
+          className={`rounded-[22px] glass-panel p-4 text-left cursor-pointer transition-all ${
+            statusFilter === 'out_of_stock' ? 'ring-2 ring-[#C6382B]' : ''
+          }`}
+        >
+          <p className="text-xs text-[#9E2A1F] dark:text-[#FCA5A5]">Out of Stock</p>
+          <p className="font-mono text-2xl font-bold tabular-nums text-[#C6382B] mt-0.5">{kpiStats.outOfStock}</p>
+        </button>
+        <button
+          type="button"
+          onClick={() => setStatusFilter('expiring_soon')}
+          className={`rounded-[22px] glass-panel p-4 text-left cursor-pointer transition-all ${
+            statusFilter === 'expiring_soon' || statusFilter === 'expired' ? 'ring-2 ring-[#D97706]' : ''
+          }`}
+        >
+          <p className="text-xs text-[#556070] dark:text-[#98A3B3]">Expiring / Expired</p>
+          <p className="font-mono text-2xl font-bold tabular-nums text-[#D97706] mt-0.5">{kpiStats.expiring}</p>
+        </button>
+      </div>
+
       {/* Liquid Glass Filter Dock */}
       <div className="rounded-[26px] glass-panel p-4 sm:p-5 space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-          <div className="md:col-span-5 relative">
+          <div className="md:col-span-4 relative">
             <Search
               className="h-4 w-4 text-[#556070] dark:text-[#98A3B3] absolute left-3.5 top-1/2 -translate-y-1/2"
               aria-hidden="true"
@@ -189,7 +311,7 @@ export const InventoryView: React.FC = () => {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search rice, oil, spices..."
+              placeholder="Search rice, oil, detergent..."
               aria-label="Search kitchen inventory"
               className="w-full pl-10 pr-4 py-2.5 rounded-2xl glass-input text-sm"
             />
@@ -197,17 +319,36 @@ export const InventoryView: React.FC = () => {
 
           <div className="md:col-span-3">
             <select
-              aria-label="Filter by category"
+              aria-label="Filter by product category"
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
               className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm"
             >
-              <option value="All">All Categories</option>
-              {KITCHEN_CATEGORIES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
+              <option value="All">All Product Categories</option>
+              {PRODUCT_CATEGORY_GROUPS.map((grp) => (
+                <optgroup key={grp} label={grp}>
+                  {productCategories
+                    .filter((c) => c.group === grp)
+                    .map((c) => (
+                      <option key={c.name} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))}
+                </optgroup>
               ))}
+            </select>
+          </div>
+
+          <div className="md:col-span-2">
+            <select
+              aria-label="Filter by shopping place"
+              value={placeFilter}
+              onChange={(e) => setPlaceFilter(e.target.value as 'ALL' | ShoppingPlace)}
+              className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm"
+            >
+              <option value="ALL">All Places</option>
+              <option value="MARKET">Market</option>
+              <option value="SUPERMARKET">Supermarket</option>
             </select>
           </div>
 
@@ -224,7 +365,7 @@ export const InventoryView: React.FC = () => {
             </select>
           </div>
 
-          <div className="md:col-span-2 flex items-center justify-end gap-1.5">
+          <div className="md:col-span-1 flex items-center justify-end gap-1.5">
             <button
               type="button"
               onClick={() => setViewMode('grid')}
@@ -271,15 +412,15 @@ export const InventoryView: React.FC = () => {
       {filtered.length === 0 ? (
         <div className="rounded-[26px] glass-panel p-12 text-center space-y-3">
           <p className="font-display text-lg font-semibold text-[#0E131B] dark:text-[#F4F6FA]">
-            No kitchen products match this filter
+            No household products match this filter
           </p>
           <p className="text-sm text-[#556070] dark:text-[#98A3B3] max-w-md mx-auto">
-            Add groceries, cooking oils, spices, or cleaning supplies to track stock levels and expiry dates automatically.
+            Add groceries, toiletries, or cleaning supplies, or scan a purchase receipt to restock automatically.
           </p>
           {canEdit && (
             <div className="pt-2">
               <Button onClick={openAddModal} icon={<PackagePlus className="h-4 w-4" />}>
-                Add First Kitchen Item
+                Add Household Item
               </Button>
             </div>
           )}
@@ -290,6 +431,8 @@ export const InventoryView: React.FC = () => {
             const meta = INVENTORY_STATUS_META[item.status];
             const ratioTarget = Math.max(1, item.minStockLevel * 2);
             const stockBarPct = Math.min(100, Math.round((item.quantity / ratioTarget) * 100));
+            const targetPlace: ShoppingPlace =
+              item.preferredPlace || item.availablePlaces?.[0] || 'SUPERMARKET';
 
             return (
               <article
@@ -297,7 +440,7 @@ export const InventoryView: React.FC = () => {
                 className="rounded-[26px] glass-panel overflow-hidden flex flex-col justify-between transition-transform duration-200 hover:-translate-y-0.5"
               >
                 <div>
-                  <div className="relative h-40 overflow-hidden bg-black/5 dark:bg-white/5">
+                  <div className="relative h-36 overflow-hidden bg-black/5 dark:bg-white/5">
                     <img
                       src={item.imageUrl || mapCategoryToDefaultImage(item.category)}
                       alt={item.name}
@@ -305,18 +448,36 @@ export const InventoryView: React.FC = () => {
                       className="w-full h-full object-cover"
                     />
                   </div>
-                  <div className="p-5 space-y-3.5">
+                  <div className="p-5 space-y-3">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <p className="text-xs text-[#556070] dark:text-[#98A3B3] truncate">{item.category}</p>
                         <h3 className="font-display text-base font-semibold text-[#0E131B] dark:text-[#F4F6FA] truncate mt-0.5">
                           {item.name}
                         </h3>
+                        {item.brand && (
+                          <p className="text-xs text-[var(--hb-accent)] font-medium truncate">{item.brand}</p>
+                        )}
                       </div>
                       <span className={`text-xs font-semibold whitespace-nowrap ${meta.textClass}`}>
                         {meta.label}
                       </span>
                     </div>
+
+                    {item.availablePlaces && item.availablePlaces.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold uppercase tracking-wider">
+                        {item.availablePlaces.includes('MARKET') && (
+                          <span className="px-2 py-0.5 rounded-md bg-amber-500/12 text-[#9A5B13] dark:text-[#FCD34D]">
+                            Market
+                          </span>
+                        )}
+                        {item.availablePlaces.includes('SUPERMARKET') && (
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-500/12 text-[#15614B] dark:text-[#6EE7B7]">
+                            Supermarket
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     <div className="space-y-1.5">
                       <div className="h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
@@ -363,7 +524,7 @@ export const InventoryView: React.FC = () => {
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => adjustInventoryQuantity(item.id, -1)}
+                        onClick={() => adjustInventoryQuantity(item.id, -1, undefined, 'Used / Consumed')}
                         aria-label={`Decrease ${item.name} quantity`}
                         className="min-h-[36px] min-w-[36px] rounded-full glass-subtle flex items-center justify-center hover:bg-white dark:hover:bg-white/15 cursor-pointer transition-colors"
                       >
@@ -371,7 +532,7 @@ export const InventoryView: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => adjustInventoryQuantity(item.id, 1)}
+                        onClick={() => adjustInventoryQuantity(item.id, 1, undefined, 'Restocked')}
                         aria-label={`Increase ${item.name} quantity`}
                         className="min-h-[36px] min-w-[36px] rounded-full glass-subtle flex items-center justify-center hover:bg-white dark:hover:bg-white/15 cursor-pointer transition-colors"
                       >
@@ -380,12 +541,12 @@ export const InventoryView: React.FC = () => {
                       {item.quantity > 0 && (
                         <button
                           type="button"
-                          onClick={() => markInventoryUnavailable(item.id)}
-                          aria-label={`Mark ${item.name} unavailable`}
-                          title="Mark Unavailable"
+                          onClick={() => markInventoryUnavailable(item.id, 'Finished')}
+                          aria-label={`Mark ${item.name} finished`}
+                          title="Mark Finished / Missing"
                           className="min-h-[36px] px-2.5 rounded-full text-xs font-medium text-[#B45309] dark:text-[#FBBF24] hover:bg-amber-500/12 cursor-pointer transition-colors"
                         >
-                          Missing
+                          Finished
                         </button>
                       )}
                     </div>
@@ -398,8 +559,11 @@ export const InventoryView: React.FC = () => {
                       type="button"
                       onClick={() =>
                         addShoppingItem({
+                          productId: item.productId,
                           name: item.name,
+                          brand: item.brand,
                           category: item.category,
+                          shoppingPlace: targetPlace,
                           requiredQuantity: Math.max(1, item.minStockLevel),
                           unit: item.unit,
                           estimatedPrice: item.purchasePrice || 2500,
@@ -408,8 +572,8 @@ export const InventoryView: React.FC = () => {
                           inventoryItemId: item.id,
                         })
                       }
-                      aria-label={`Add ${item.name} to shopping list`}
-                      title="Add to Shopping List"
+                      aria-label={`Add ${item.name} to ${targetPlace === 'MARKET' ? 'Market' : 'Supermarket'} shopping list`}
+                      title={`Send to ${targetPlace === 'MARKET' ? 'Market' : 'Supermarket'} Shopping List`}
                       className="min-h-[36px] min-w-[36px] rounded-full flex items-center justify-center text-[var(--hb-accent)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer transition-colors"
                     >
                       <ShoppingBag className="h-3.5 w-3.5" />
@@ -441,7 +605,7 @@ export const InventoryView: React.FC = () => {
                           title="Remove"
                           className="min-h-[36px] min-w-[36px] rounded-full flex items-center justify-center text-[#C6382B] dark:text-[#F87171] hover:bg-red-500/12 cursor-pointer transition-colors"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Trash2 className="h-4 w-4" />
                         </button>
                       </>
                     )}
@@ -458,6 +622,7 @@ export const InventoryView: React.FC = () => {
               <tr className="border-b glass-divider text-xs text-[#556070] dark:text-[#98A3B3]">
                 <th className="py-3.5 px-5 font-medium">Product</th>
                 <th className="py-3.5 px-4 font-medium">Category</th>
+                <th className="py-3.5 px-4 font-medium">Where Bought</th>
                 <th className="py-3.5 px-4 font-medium text-right">Quantity</th>
                 <th className="py-3.5 px-4 font-medium text-right">Est. Value</th>
                 <th className="py-3.5 px-4 font-medium">Status</th>
@@ -469,8 +634,14 @@ export const InventoryView: React.FC = () => {
                 const meta = INVENTORY_STATUS_META[item.status];
                 return (
                   <tr key={item.id} className="hover:bg-black/[0.025] dark:hover:bg-white/[0.03] transition-colors">
-                    <td className="py-3.5 px-5 font-medium text-[#0E131B] dark:text-[#F4F6FA]">{item.name}</td>
+                    <td className="py-3.5 px-5 font-medium text-[#0E131B] dark:text-[#F4F6FA]">
+                      <div>{item.name}</div>
+                      {item.brand && <div className="text-xs text-[var(--hb-accent)]">{item.brand}</div>}
+                    </td>
                     <td className="py-3.5 px-4 text-xs text-[#556070] dark:text-[#98A3B3]">{item.category}</td>
+                    <td className="py-3.5 px-4 text-xs text-[#556070] dark:text-[#98A3B3]">
+                      {item.availablePlaces?.join(' / ') || item.preferredPlace || 'Supermarket'}
+                    </td>
                     <td className="py-3.5 px-4 text-right font-mono tabular-nums">
                       {item.quantity} {item.unit}
                     </td>
@@ -484,7 +655,7 @@ export const InventoryView: React.FC = () => {
                           <>
                             <button
                               type="button"
-                              onClick={() => adjustInventoryQuantity(item.id, -1)}
+                              onClick={() => adjustInventoryQuantity(item.id, -1, undefined, 'Used')}
                               aria-label={`Decrease ${item.name} quantity`}
                               className="p-2 rounded-full hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
                             >
@@ -492,7 +663,7 @@ export const InventoryView: React.FC = () => {
                             </button>
                             <button
                               type="button"
-                              onClick={() => adjustInventoryQuantity(item.id, 1)}
+                              onClick={() => adjustInventoryQuantity(item.id, 1, undefined, 'Restocked')}
                               aria-label={`Increase ${item.name} quantity`}
                               className="p-2 rounded-full hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
                             >
@@ -522,8 +693,8 @@ export const InventoryView: React.FC = () => {
       <Modal
         open={formOpen}
         onClose={() => setFormOpen(false)}
-        title={editingItem ? `Edit ${editingItem.name}` : 'Add Kitchen Product'}
-        subtitle="Track stock levels, purchase costs, and expiry dates."
+        title={editingItem ? `Edit ${editingItem.name}` : 'Add Household Product'}
+        subtitle="Unified inventory prevents duplicates whether bought at a Market or Supermarket."
       >
         <form onSubmit={handleSaveForm} className="space-y-4">
           {formError && (
@@ -534,22 +705,66 @@ export const InventoryView: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="sm:col-span-2">
               <label htmlFor="inv-name" className="block text-xs font-medium mb-1">
-                Product Name
+                Product Name (type to link catalogue item)
               </label>
               <input
                 id="inv-name"
                 type="text"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g., Golden Penny Semovita"
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setProductId(undefined);
+                }}
+                placeholder="e.g., Palm oil, Golden Penny rice, Peak milk"
                 required
+                className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm"
+              />
+              {quickFillSuggestions.length > 0 && !productId && (
+                <div className="mt-1.5 rounded-2xl glass-subtle border glass-divider divide-y glass-divider max-h-36 overflow-y-auto">
+                  {quickFillSuggestions.map((sug) => (
+                    <button
+                      key={sug.id}
+                      type="button"
+                      onClick={() => {
+                        setProductId(sug.id);
+                        setName(sug.name);
+                        setBrand(sug.brand || '');
+                        setCategory(sug.category);
+                        setUnit(sug.defaultUnit || 'pieces');
+                        setAvailablePlaces(sug.availablePlaces);
+                        setPreferredPlace(sug.availablePlaces[0]);
+                        if (sug.estimatedPrice) setPurchasePrice(String(sug.estimatedPrice));
+                      }}
+                      className="w-full px-3 py-2 text-left text-xs hover:bg-black/5 dark:hover:bg-white/5 flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <span>
+                        <span className="font-semibold">{sug.name}</span>
+                        {sug.brand ? ` (${sug.brand})` : ''} · {sug.category}
+                      </span>
+                      <span className="font-mono text-[10px] text-[var(--hb-accent)]">Link</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="inv-brand" className="block text-xs font-medium mb-1">
+                Brand (Optional)
+              </label>
+              <input
+                id="inv-brand"
+                type="text"
+                value={brand}
+                onChange={(e) => setBrand(e.target.value)}
+                placeholder="e.g., Peak, Ariel, Mama Gold"
                 className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm"
               />
             </div>
 
             <div>
               <label htmlFor="inv-category" className="block text-xs font-medium mb-1">
-                Category
+                Product Category (Level 2)
               </label>
               <select
                 id="inv-category"
@@ -557,26 +772,60 @@ export const InventoryView: React.FC = () => {
                 onChange={(e) => setCategory(e.target.value)}
                 className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm"
               >
-                {KITCHEN_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
+                {PRODUCT_CATEGORY_GROUPS.map((grp) => (
+                  <optgroup key={grp} label={grp}>
+                    {productCategories
+                      .filter((c) => c.group === grp)
+                      .map((c) => (
+                        <option key={c.name} value={c.name}>
+                          {c.name}
+                        </option>
+                      ))}
+                  </optgroup>
                 ))}
               </select>
             </div>
 
             <div>
-              <label htmlFor="inv-unit" className="block text-xs font-medium mb-1">
-                Unit of Measurement
+              <span className="block text-xs font-medium mb-1.5">Available Places</span>
+              <div className="grid grid-cols-2 gap-2">
+                {(['MARKET', 'SUPERMARKET'] as ShoppingPlace[]).map((pl) => {
+                  const selected = availablePlaces.includes(pl);
+                  return (
+                    <button
+                      key={pl}
+                      type="button"
+                      onClick={() => handleTogglePlace(pl)}
+                      className={`px-2.5 py-2 rounded-xl border text-xs font-semibold flex items-center justify-between cursor-pointer ${
+                        selected
+                          ? 'bg-[var(--hb-accent-soft)] border-[var(--hb-accent)] text-[var(--hb-accent)]'
+                          : 'glass-subtle border-transparent text-[#556070] dark:text-[#98A3B3]'
+                      }`}
+                    >
+                      <span>{pl === 'MARKET' ? 'Market' : 'Supermarket'}</span>
+                      {selected && <Check className="h-3.5 w-3.5" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="inv-pref-place" className="block text-xs font-medium mb-1">
+                Preferred Restock Place
               </label>
-              <input
-                id="inv-unit"
-                type="text"
-                value={unit}
-                onChange={(e) => setUnit(e.target.value)}
-                placeholder="bags, bottles, kg, tins"
+              <select
+                id="inv-pref-place"
+                value={preferredPlace}
+                onChange={(e) => setPreferredPlace(e.target.value as ShoppingPlace)}
                 className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm"
-              />
+              >
+                {availablePlaces.map((pl) => (
+                  <option key={pl} value={pl}>
+                    {pl === 'MARKET' ? 'Traditional Market' : 'Supermarket'}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
@@ -592,6 +841,24 @@ export const InventoryView: React.FC = () => {
                 onChange={(e) => setQuantity(e.target.value)}
                 className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm font-mono"
               />
+            </div>
+
+            <div>
+              <label htmlFor="inv-unit" className="block text-xs font-medium mb-1">
+                Measurement Unit
+              </label>
+              <select
+                id="inv-unit"
+                value={MEASUREMENT_UNITS.includes(unit as (typeof MEASUREMENT_UNITS)[number]) ? unit : 'pieces'}
+                onChange={(e) => setUnit(e.target.value)}
+                className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm"
+              >
+                {MEASUREMENT_UNITS.map((u) => (
+                  <option key={u} value={u}>
+                    {u}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
@@ -636,6 +903,26 @@ export const InventoryView: React.FC = () => {
               />
             </div>
 
+            {editingItem && (
+              <div>
+                <label htmlFor="inv-reason" className="block text-xs font-medium mb-1">
+                  Change Reason
+                </label>
+                <select
+                  id="inv-reason"
+                  value={lastChangeReason}
+                  onChange={(e) => setLastChangeReason(e.target.value)}
+                  className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm"
+                >
+                  <option value="Restocked">Restocked</option>
+                  <option value="Used / Finished">Used / Finished</option>
+                  <option value="Damaged">Damaged</option>
+                  <option value="Discarded">Discarded</option>
+                  <option value="Count Correction">Count Correction</option>
+                </select>
+              </div>
+            )}
+
             <div className="sm:col-span-2">
               <label htmlFor="inv-notes" className="block text-xs font-medium mb-1">
                 Notes (Optional)
@@ -645,7 +932,7 @@ export const InventoryView: React.FC = () => {
                 rows={2}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Shelf location or brand preference"
+                placeholder="Shelf location or pack preference"
                 className="w-full rounded-2xl glass-input px-3.5 py-2.5 text-sm"
               />
             </div>
@@ -667,7 +954,7 @@ export const InventoryView: React.FC = () => {
         open={Boolean(historyItem)}
         onClose={() => setHistoryItem(null)}
         title={historyItem ? `${historyItem.name} History` : 'Product History'}
-        subtitle="Audit log of quantity changes, restocks, and missing reports."
+        subtitle="Audit log of restocks, deductions, and audit notes."
       >
         {historyItem && (
           <div className="space-y-3">
@@ -705,8 +992,8 @@ export const InventoryView: React.FC = () => {
       <Modal
         open={Boolean(confirmDelete)}
         onClose={() => setConfirmDelete(null)}
-        title="Remove Kitchen Product?"
-        subtitle="This removes the item from your active kitchen inventory."
+        title="Remove Household Product?"
+        subtitle="This removes the item from your active household inventory."
       >
         {confirmDelete && (
           <div className="space-y-4">

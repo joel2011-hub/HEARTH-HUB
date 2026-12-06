@@ -13,6 +13,7 @@ import {
   Search,
   Settings,
   ShoppingBag,
+  Store,
   Users,
   Wallet,
   X,
@@ -33,6 +34,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'overview', label: 'Overview', shortLabel: 'Overview', icon: <LayoutDashboard className="h-4 w-4" />, staffAllowed: true },
+  { id: 'catalogue', label: 'Market & Supermarket', shortLabel: 'Catalogue', icon: <Store className="h-4 w-4" />, staffAllowed: true },
   { id: 'inventory', label: 'Kitchen Inventory', shortLabel: 'Pantry', icon: <Package className="h-4 w-4" />, staffAllowed: false },
   { id: 'scanner', label: 'AI Scanner', shortLabel: 'Scanner', icon: <Camera className="h-4 w-4" />, staffAllowed: true },
   { id: 'shopping', label: 'Shopping List', shortLabel: 'Shopping', icon: <ShoppingBag className="h-4 w-4" />, staffAllowed: true },
@@ -311,8 +313,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     size="sm"
                     onClick={async () => {
                       await addShoppingItem({
+                        productId: lowStockPromptItem.productId,
                         name: lowStockPromptItem.name,
+                        brand: lowStockPromptItem.brand,
                         category: lowStockPromptItem.category,
+                        shoppingPlace:
+                          lowStockPromptItem.preferredPlace ||
+                          lowStockPromptItem.availablePlaces?.[0] ||
+                          'SUPERMARKET',
                         requiredQuantity: Math.max(1, lowStockPromptItem.minStockLevel),
                         unit: lowStockPromptItem.unit,
                         estimatedPrice: lowStockPromptItem.purchasePrice || 2500,

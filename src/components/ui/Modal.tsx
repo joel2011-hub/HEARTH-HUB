@@ -50,7 +50,7 @@ export const Modal: React.FC<ModalProps> = ({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 14, scale: 0.97 }}
             transition={{ type: 'spring', stiffness: 400, damping: 32 }}
-            className={`relative z-10 w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] glass-dock bg-white/95 dark:bg-[#141A22]/95 p-6`}
+            className={`relative z-10 w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] glass-dock !bg-white/[0.97] dark:!bg-[#121822]/[0.97] p-6`}
           >
             <div className="sm:hidden w-10 h-1 rounded-full bg-black/15 dark:bg-white/20 mx-auto mb-4" aria-hidden="true" />
             <div className="flex items-start justify-between gap-4 pb-4 border-b glass-divider">

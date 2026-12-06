@@ -8,8 +8,10 @@ import {
   LayoutDashboard,
   Package,
   PiggyBank,
+  Receipt,
   Search,
   ShoppingBag,
+  Store,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -36,8 +38,10 @@ interface SearchHit {
 export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ open, onClose }) => {
   const {
     inventory,
+    catalogProducts,
     shoppingList,
     transactions,
+    receipts,
     budgets,
     savingsGoals,
     activityLogs,
@@ -46,7 +50,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ open, onCl
     setActiveView,
   } = useHomeBase();
   const [queryText, setQueryText] = useState('');
-  const [filterType, setFilterType] = useState<'all' | 'inventory' | 'shopping' | 'finance' | 'activity'>('all');
+  const [filterType, setFilterType] = useState<'all' | 'catalogue' | 'inventory' | 'shopping' | 'finance' | 'activity'>('all');
 
   useEffect(() => {
     if (open) setQueryText('');
@@ -57,6 +61,23 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ open, onCl
   const results = useMemo(() => {
     const q = queryText.trim().toLowerCase();
     const hits: SearchHit[] = [];
+
+    if (filterType === 'all' || filterType === 'catalogue') {
+      for (const prod of catalogProducts) {
+        if (!prod.isActive) continue;
+        const hay = `${prod.name} ${prod.brand || ''} ${prod.category} ${(prod.alternativeNames || []).join(' ')}`.toLowerCase();
+        if (!q || hay.includes(q)) {
+          hits.push({
+            id: `cat-${prod.id}`,
+            section: 'catalogue',
+            sectionLabel: 'Market & Supermarket',
+            title: prod.name,
+            meta: `${prod.availablePlaces.join(' / ')} · ${prod.category}`,
+            icon: <Store className="h-4 w-4 text-[var(--hb-accent)]" />,
+          });
+        }
+      }
+    }
 
     if (filterType === 'all' || filterType === 'inventory') {
       for (const item of inventory) {
@@ -89,6 +110,24 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ open, onCl
     }
 
     if (!isStaff && (filterType === 'all' || filterType === 'finance')) {
+      for (const rec of receipts) {
+        const itemsTxt = rec.items.map((i) => i.productName).join(' ').toLowerCase();
+        if (
+          !q ||
+          rec.merchant.toLowerCase().includes(q) ||
+          (rec.receiptNumber || '').toLowerCase().includes(q) ||
+          itemsTxt.includes(q)
+        ) {
+          hits.push({
+            id: `rec-${rec.id}`,
+            section: 'transactions',
+            sectionLabel: 'Receipts',
+            title: `${rec.merchant} (${rec.items.length} items)`,
+            meta: `${rec.shoppingPlace || rec.documentKind} · ${formatCurrency(rec.totalAmount, currency)} · ${rec.receiptDate}`,
+            icon: <Receipt className="h-4 w-4 text-[var(--hb-accent)]" />,
+          });
+        }
+      }
       for (const tx of transactions) {
         if (!q || tx.title.toLowerCase().includes(q) || tx.category.toLowerCase().includes(q)) {
           hits.push({
@@ -143,10 +182,24 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ open, onCl
     }
 
     return hits.slice(0, 14);
-  }, [queryText, filterType, inventory, shoppingList, transactions, budgets, savingsGoals, activityLogs, currency, isStaff]);
+  }, [
+    queryText,
+    filterType,
+    catalogProducts,
+    inventory,
+    shoppingList,
+    transactions,
+    receipts,
+    budgets,
+    savingsGoals,
+    activityLogs,
+    currency,
+    isStaff,
+  ]);
 
   const quickActions: Array<{ label: string; view: NavSection; icon: React.ReactNode }> = [
     { label: 'Overview', view: 'overview', icon: <LayoutDashboard className="h-3.5 w-3.5" /> },
+    { label: 'Catalogue', view: 'catalogue', icon: <Store className="h-3.5 w-3.5" /> },
     { label: 'AI Scanner', view: 'scanner', icon: <Camera className="h-3.5 w-3.5" /> },
     { label: 'Shopping List', view: 'shopping', icon: <CheckCircle2 className="h-3.5 w-3.5" /> },
     { label: 'Notifications', view: 'notifications', icon: <Bell className="h-3.5 w-3.5" /> },
@@ -154,9 +207,10 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ open, onCl
 
   const filterOptions = [
     { id: 'all' as const, label: 'All' },
-    { id: 'inventory' as const, label: 'Kitchen' },
+    { id: 'catalogue' as const, label: 'Catalogue' },
+    { id: 'inventory' as const, label: 'Pantry' },
     { id: 'shopping' as const, label: 'Shopping' },
-    ...(!isStaff ? [{ id: 'finance' as const, label: 'Finances' }] : []),
+    ...(!isStaff ? [{ id: 'finance' as const, label: 'Finances & Receipts' }] : []),
     { id: 'activity' as const, label: 'Activity' },
   ];
 

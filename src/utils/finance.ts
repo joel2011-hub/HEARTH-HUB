@@ -109,14 +109,21 @@ export function computeBudgetProgress(
       const txDate = (tx.date || '').slice(0, 10);
       if (budget.startDate && txDate < budget.startDate) return false;
       if (budget.endDate && txDate > budget.endDate) return false;
+      const txCat = tx.category.toLowerCase();
       if (budget.category === 'All Categories' || budget.category === 'Overall Household') return true;
       if (budget.category === 'Grocery shopping' || budget.category === 'Groceries') {
-        return ['Groceries', 'Food', 'Grocery shopping'].includes(tx.category);
+        return ['groceries', 'food', 'food & dining', 'grocery shopping', 'market shopping', 'supermarket shopping'].includes(txCat);
       }
-      if (budget.category === 'Household supplies') {
-        return ['Kitchen supplies', 'Cleaning supplies', 'Household shopping', 'Household supplies'].includes(tx.category);
+      if (budget.category === 'Household supplies' || budget.category === 'Kitchen Supplies' || budget.category === 'Household Shopping') {
+        return [
+          'kitchen supplies',
+          'cleaning supplies',
+          'cleaning & laundry',
+          'household shopping',
+          'household supplies',
+        ].includes(txCat);
       }
-      return tx.category.toLowerCase() === budget.category.toLowerCase();
+      return txCat === budget.category.toLowerCase();
     })
     .reduce((sum, tx) => sum + tx.amount, 0);
 
@@ -323,4 +330,219 @@ export function buildMonthCalendarGrid(
   }
 
   return cells;
+}
+
+export interface ShoppingPlaceSpendingSummary {
+  marketSpend: number;
+  supermarketSpend: number;
+  otherSpend: number;
+  totalExpense: number;
+  marketTransactions: number;
+  supermarketTransactions: number;
+  marketSharePct: number;
+  supermarketSharePct: number;
+}
+
+export function computeShoppingPlaceAnalytics(
+  transactions: Transaction[],
+  receipts: Array<{ id: string; shoppingPlace?: 'MARKET' | 'SUPERMARKET'; totalAmount: number; transactionType: 'income' | 'expense' }> = []
+): ShoppingPlaceSpendingSummary {
+  const receiptById = new Map(receipts.map((r) => [r.id, r]));
+  let marketSpend = 0;
+  let supermarketSpend = 0;
+  let otherSpend = 0;
+  let marketTransactions = 0;
+  let supermarketTransactions = 0;
+
+  for (const tx of transactions) {
+    if (tx.type !== 'expense') continue;
+    const linkedReceipt = tx.receiptId ? receiptById.get(tx.receiptId) : undefined;
+    const place = tx.shoppingPlace || linkedReceipt?.shoppingPlace;
+    if (place === 'MARKET') {
+      marketSpend += tx.amount;
+      marketTransactions += 1;
+    } else if (place === 'SUPERMARKET') {
+      supermarketSpend += tx.amount;
+      supermarketTransactions += 1;
+    } else {
+      otherSpend += tx.amount;
+    }
+  }
+
+  const totalExpense = marketSpend + supermarketSpend + otherSpend;
+  const shopTotal = marketSpend + supermarketSpend;
+
+  return {
+    marketSpend,
+    supermarketSpend,
+    otherSpend,
+    totalExpense,
+    marketTransactions,
+    supermarketTransactions,
+    marketSharePct: shopTotal > 0 ? Math.round((marketSpend / shopTotal) * 100) : 0,
+    supermarketSharePct: shopTotal > 0 ? Math.round((supermarketSpend / shopTotal) * 100) : 0,
+  };
+}
+
+export interface ProductCategorySpendingEntry {
+  category: string;
+  amount: number;
+  share: number;
+  itemCount: number;
+}
+
+/**
+ * Computes spending by Product Category (Level 2) with optional Level 1 Shopping Place filter,
+ * strictly avoiding double-counting when a Transaction is linked to an itemized ReceiptRecord.
+ */
+export function computeProductCategoryAnalytics(
+  transactions: Transaction[],
+  receipts: Array<{
+    id: string;
+    linkedTransactionId?: string;
+    shoppingPlace?: 'MARKET' | 'SUPERMARKET';
+    totalAmount: number;
+    transactionType: 'income' | 'expense';
+    items: Array<{ category: string; totalPrice: number; shoppingPlace?: 'MARKET' | 'SUPERMARKET' }>;
+  }>,
+  placeFilter: 'ALL' | 'MARKET' | 'SUPERMARKET' = 'ALL'
+): ProductCategorySpendingEntry[] {
+  const catMap = new Map<string, { amount: number; count: number }>();
+  const receiptById = new Map(receipts.map((r) => [r.id, r]));
+  const receiptByTxId = new Map(
+    receipts.filter((r) => r.linkedTransactionId).map((r) => [r.linkedTransactionId as string, r])
+  );
+
+  for (const tx of transactions) {
+    if (tx.type !== 'expense') continue;
+    const linkedReceipt = (tx.receiptId && receiptById.get(tx.receiptId)) || receiptByTxId.get(tx.id);
+
+    if (linkedReceipt && linkedReceipt.items && linkedReceipt.items.length > 0) {
+      const matchingItems = linkedReceipt.items.filter((item) => {
+        if (placeFilter === 'ALL') return true;
+        const itemPlace = item.shoppingPlace || linkedReceipt.shoppingPlace || tx.shoppingPlace;
+        return itemPlace === placeFilter;
+      });
+      if (matchingItems.length === 0) continue;
+
+      const itemsSum = matchingItems.reduce((s, it) => s + (it.totalPrice || 0), 0);
+      const scale =
+        placeFilter === 'ALL' && itemsSum > 0 && linkedReceipt.totalAmount > 0
+          ? tx.amount / Math.max(itemsSum, 1)
+          : 1;
+
+      for (const item of matchingItems) {
+        const cat = item.category || 'Needs Review';
+        const prev = catMap.get(cat) || { amount: 0, count: 0 };
+        catMap.set(cat, {
+          amount: prev.amount + (item.totalPrice || 0) * scale,
+          count: prev.count + 1,
+        });
+      }
+    } else {
+      // Plain transaction without itemized receipt
+      if (placeFilter !== 'ALL' && tx.shoppingPlace !== placeFilter) continue;
+      const cat = tx.category || 'Other';
+      const prev = catMap.get(cat) || { amount: 0, count: 0 };
+      catMap.set(cat, {
+        amount: prev.amount + tx.amount,
+        count: prev.count + 1,
+      });
+    }
+  }
+
+  const total = Array.from(catMap.values()).reduce((s, v) => s + v.amount, 0);
+  return Array.from(catMap.entries())
+    .map(([category, vals]) => ({
+      category,
+      amount: Math.round(vals.amount),
+      share: total > 0 ? Math.round((vals.amount / total) * 100) : 0,
+      itemCount: vals.count,
+    }))
+    .sort((a, b) => b.amount - a.amount);
+}
+
+export interface ProductPurchaseInsight {
+  productName: string;
+  category: string;
+  purchaseCount: number;
+  totalUnits: number;
+  totalSpent: number;
+  averageUnitPrice: number;
+  lastPurchasedDate: string;
+  preferredPlace?: 'MARKET' | 'SUPERMARKET';
+}
+
+export function computeProductPurchaseInsights(
+  receipts: Array<{
+    receiptDate: string;
+    shoppingPlace?: 'MARKET' | 'SUPERMARKET';
+    items: Array<{
+      productName: string;
+      category: string;
+      quantity: number;
+      unitPrice: number;
+      totalPrice: number;
+      shoppingPlace?: 'MARKET' | 'SUPERMARKET';
+    }>;
+  }>
+): ProductPurchaseInsight[] {
+  const map = new Map<
+    string,
+    {
+      productName: string;
+      category: string;
+      count: number;
+      units: number;
+      spent: number;
+      lastDate: string;
+      marketCount: number;
+      supermarketCount: number;
+    }
+  >();
+
+  for (const r of receipts) {
+    for (const item of r.items || []) {
+      const key = item.productName.trim().toLowerCase();
+      if (!key) continue;
+      const prev = map.get(key) || {
+        productName: item.productName,
+        category: item.category,
+        count: 0,
+        units: 0,
+        spent: 0,
+        lastDate: r.receiptDate,
+        marketCount: 0,
+        supermarketCount: 0,
+      };
+      const place = item.shoppingPlace || r.shoppingPlace;
+      map.set(key, {
+        ...prev,
+        count: prev.count + 1,
+        units: prev.units + Math.max(1, item.quantity || 1),
+        spent: prev.spent + (item.totalPrice || 0),
+        lastDate: r.receiptDate > prev.lastDate ? r.receiptDate : prev.lastDate,
+        marketCount: prev.marketCount + (place === 'MARKET' ? 1 : 0),
+        supermarketCount: prev.supermarketCount + (place === 'SUPERMARKET' ? 1 : 0),
+      });
+    }
+  }
+
+  return Array.from(map.values())
+    .map((v) => ({
+      productName: v.productName,
+      category: v.category,
+      purchaseCount: v.count,
+      totalUnits: v.units,
+      totalSpent: Math.round(v.spent),
+      averageUnitPrice: v.units > 0 ? Math.round(v.spent / v.units) : 0,
+      lastPurchasedDate: v.lastDate,
+      preferredPlace:
+        v.marketCount === 0 && v.supermarketCount === 0
+          ? undefined
+          : v.marketCount >= v.supermarketCount
+            ? ('MARKET' as const)
+            : ('SUPERMARKET' as const),
+    }))
+    .sort((a, b) => b.purchaseCount - a.purchaseCount || b.totalSpent - a.totalSpent);
 }

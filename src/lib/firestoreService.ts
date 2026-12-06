@@ -16,13 +16,18 @@ import { db, handleFirestoreError, OperationType } from './firebase';
 import type {
   ActivityLog,
   Budget,
+  CatalogProduct,
+  CustomCategoryRecord,
   Household,
   HouseholdInvite,
   HouseholdMember,
   HouseholdNotification,
   InventoryHistoryEntry,
   InventoryItem,
+  LearnedProductMatch,
   MemberPermissions,
+  ReceiptImageAsset,
+  ReceiptRecord,
   RecurringPayment,
   SavingsGoal,
   ScanSession,
@@ -269,8 +274,12 @@ export async function createHouseholdCloud(params: {
       const batch = writeBatch(db);
       for (const item of itemsToSeed) {
         batch.set(doc(db, 'households', household.id, 'inventory', item.id), {
+          ...(item.productId ? { productId: item.productId.slice(0, 128) } : {}),
           name: item.name.slice(0, 120),
+          ...(item.brand ? { brand: item.brand.slice(0, 100) } : {}),
           category: item.category.slice(0, 60),
+          ...(item.availablePlaces?.length ? { availablePlaces: item.availablePlaces.slice(0, 2) } : {}),
+          ...(item.preferredPlace ? { preferredPlace: item.preferredPlace } : {}),
           quantity: item.quantity,
           unit: item.unit.slice(0, 30),
           minStockLevel: item.minStockLevel,
@@ -281,6 +290,7 @@ export async function createHouseholdCloud(params: {
           status: item.status,
           ...(item.imageUrl ? { imageUrl: item.imageUrl.slice(0, 500) } : {}),
           ...(item.notes ? { notes: item.notes.slice(0, 500) } : {}),
+          ...(item.lastChangeReason ? { lastChangeReason: item.lastChangeReason.slice(0, 120) } : {}),
           updatedBy: user.uid,
           updatedByName: safeDisplayName,
           createdAt: serverTimestamp(),
@@ -333,8 +343,12 @@ export async function upsertInventoryCloud(
   const path = `households/${householdId}/inventory/${item.id}`;
   try {
     const payload = {
+      ...(item.productId ? { productId: item.productId.slice(0, 128) } : {}),
       name: item.name.slice(0, 120),
+      ...(item.brand ? { brand: item.brand.slice(0, 100) } : {}),
       category: item.category.slice(0, 60),
+      ...(item.availablePlaces?.length ? { availablePlaces: item.availablePlaces.slice(0, 2) } : {}),
+      ...(item.preferredPlace ? { preferredPlace: item.preferredPlace } : {}),
       quantity: item.quantity,
       unit: item.unit.slice(0, 30),
       minStockLevel: item.minStockLevel,
@@ -346,6 +360,7 @@ export async function upsertInventoryCloud(
       ...(item.imageUrl ? { imageUrl: item.imageUrl.slice(0, 500) } : {}),
       ...(item.barcode ? { barcode: item.barcode.slice(0, 64) } : {}),
       ...(item.notes ? { notes: item.notes.slice(0, 500) } : {}),
+      ...(item.lastChangeReason ? { lastChangeReason: item.lastChangeReason.slice(0, 120) } : {}),
       updatedBy: item.updatedBy,
       updatedByName: (item.updatedByName || 'Member').slice(0, 100),
       updatedAt: serverTimestamp(),
@@ -432,8 +447,11 @@ export async function upsertShoppingItemCloud(
   try {
     if (isNew) {
       await setDoc(doc(db, 'households', householdId, 'shoppingList', item.id), {
+        ...(item.productId ? { productId: item.productId.slice(0, 128) } : {}),
         name: item.name.slice(0, 120),
+        ...(item.brand ? { brand: item.brand.slice(0, 100) } : {}),
         category: item.category.slice(0, 60),
+        shoppingPlace: item.shoppingPlace || 'SUPERMARKET',
         ...(item.imageUrl ? { imageUrl: item.imageUrl.slice(0, 500) } : {}),
         requiredQuantity: item.requiredQuantity,
         unit: item.unit.slice(0, 30),
@@ -450,6 +468,11 @@ export async function upsertShoppingItemCloud(
       });
     } else {
       await updateDoc(doc(db, 'households', householdId, 'shoppingList', item.id), {
+        ...(item.productId ? { productId: item.productId.slice(0, 128) } : {}),
+        name: item.name.slice(0, 120),
+        ...(item.brand ? { brand: item.brand.slice(0, 100) } : {}),
+        category: item.category.slice(0, 60),
+        shoppingPlace: item.shoppingPlace || 'SUPERMARKET',
         requiredQuantity: item.requiredQuantity,
         estimatedPrice: item.estimatedPrice,
         ...(typeof item.actualPrice === 'number' ? { actualPrice: item.actualPrice } : {}),
@@ -488,6 +511,8 @@ export async function upsertTransactionCloud(
         amount: tx.amount,
         type: tx.type,
         category: tx.category.slice(0, 60),
+        ...(tx.shoppingPlace ? { shoppingPlace: tx.shoppingPlace } : {}),
+        ...(tx.receiptId ? { receiptId: tx.receiptId.slice(0, 128) } : {}),
         date: tx.date,
         paymentMethod: tx.paymentMethod.slice(0, 50),
         ...(tx.description ? { description: tx.description.slice(0, 500) } : {}),
@@ -505,6 +530,8 @@ export async function upsertTransactionCloud(
         amount: tx.amount,
         type: tx.type,
         category: tx.category.slice(0, 60),
+        ...(tx.shoppingPlace ? { shoppingPlace: tx.shoppingPlace } : {}),
+        ...(tx.receiptId ? { receiptId: tx.receiptId.slice(0, 128) } : {}),
         date: tx.date,
         paymentMethod: tx.paymentMethod.slice(0, 50),
         ...(tx.description ? { description: tx.description.slice(0, 500) } : {}),
@@ -873,5 +900,312 @@ export async function addActivityLogCloud(householdId: string, log: ActivityLog)
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function addCustomCategoryCloud(
+  householdId: string,
+  cat: CustomCategoryRecord
+): Promise<void> {
+  const path = `households/${householdId}/categories/${cat.id}`;
+  try {
+    await setDoc(doc(db, 'households', householdId, 'categories', cat.id), {
+      name: cat.name.trim().slice(0, 60),
+      group: cat.group,
+      createdBy: cat.createdBy,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteCustomCategoryCloud(householdId: string, categoryId: string): Promise<void> {
+  const path = `households/${householdId}/categories/${categoryId}`;
+  try {
+    await deleteDoc(doc(db, 'households', householdId, 'categories', categoryId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function upsertCatalogProductCloud(
+  householdId: string,
+  product: CatalogProduct,
+  actorUid: string,
+  isNew: boolean
+): Promise<void> {
+  const path = `households/${householdId}/catalogProducts/${product.id}`;
+  try {
+    const docRef = doc(db, 'households', householdId, 'catalogProducts', product.id);
+    const snap = await getDoc(docRef);
+    const existsOnCloud = snap.exists();
+    const payload = {
+      id: product.id.slice(0, 128),
+      name: product.name.trim().slice(0, 120),
+      category: product.category.trim().slice(0, 60),
+      availablePlaces: (product.availablePlaces.length ? product.availablePlaces : ['MARKET']).slice(0, 2),
+      ...(product.brand ? { brand: product.brand.trim().slice(0, 100) } : {}),
+      defaultUnit: (product.defaultUnit || 'pieces').slice(0, 30),
+      ...(product.alternativeNames?.length
+        ? { alternativeNames: product.alternativeNames.slice(0, 20).map((s) => s.slice(0, 80)) }
+        : {}),
+      ...(product.imageUrl ? { imageUrl: product.imageUrl.slice(0, 500) } : {}),
+      ...(typeof product.estimatedPrice === 'number'
+        ? { estimatedPrice: Math.max(0, product.estimatedPrice) }
+        : {}),
+      isActive: Boolean(product.isActive),
+      updatedAt: serverTimestamp(),
+    };
+    if (isNew || !existsOnCloud) {
+      await setDoc(docRef, {
+        ...payload,
+        isCustom: Boolean(product.isCustom),
+        createdBy: product.createdBy || actorUid,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(docRef, payload);
+    }
+  } catch (err) {
+    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function upsertLearnedMatchCloud(
+  householdId: string,
+  match: LearnedProductMatch,
+  actorUid: string
+): Promise<void> {
+  const path = `households/${householdId}/learnedMatches/${match.id}`;
+  try {
+    const ref = doc(db, 'households', householdId, 'learnedMatches', match.id);
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      await updateDoc(ref, {
+        ...(match.productId ? { productId: match.productId.slice(0, 128) } : {}),
+        productName: match.productName.slice(0, 120),
+        category: match.category.slice(0, 60),
+        ...(match.shoppingPlace ? { shoppingPlace: match.shoppingPlace } : {}),
+        ...(match.unit ? { unit: match.unit.slice(0, 30) } : {}),
+        useCount: Math.max(1, Number(match.useCount) || 1),
+        updatedBy: actorUid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        rawText: match.rawText.slice(0, 160),
+        normalizedText: match.normalizedText.slice(0, 160),
+        ...(match.productId ? { productId: match.productId.slice(0, 128) } : {}),
+        productName: match.productName.slice(0, 120),
+        category: match.category.slice(0, 60),
+        ...(match.shoppingPlace ? { shoppingPlace: match.shoppingPlace } : {}),
+        ...(match.unit ? { unit: match.unit.slice(0, 30) } : {}),
+        useCount: Math.max(1, Number(match.useCount) || 1),
+        updatedBy: actorUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function saveReceiptBundleCloud(
+  householdId: string,
+  params: {
+    receipt: ReceiptRecord;
+    assets: ReceiptImageAsset[];
+    linkedTx: Transaction;
+    isNew: boolean;
+  }
+): Promise<void> {
+  const { receipt, assets, linkedTx, isNew } = params;
+  const path = `households/${householdId}/receipts/${receipt.id}`;
+  try {
+    const batch = writeBatch(db);
+    const receiptRef = doc(db, 'households', householdId, 'receipts', receipt.id);
+    const receiptPayload = {
+      merchant: receipt.merchant.trim().slice(0, 140) || 'Household Receipt',
+      receiptDate: receipt.receiptDate.slice(0, 32),
+      ...(receipt.receiptTime ? { receiptTime: receipt.receiptTime.slice(0, 20) } : {}),
+      ...(receipt.receiptNumber ? { receiptNumber: receipt.receiptNumber.slice(0, 80) } : {}),
+      ...(receipt.transactionReference
+        ? { transactionReference: receipt.transactionReference.slice(0, 120) }
+        : {}),
+      documentKind: receipt.documentKind,
+      transactionType: receipt.transactionType,
+      ...(receipt.shoppingPlace ? { shoppingPlace: receipt.shoppingPlace } : {}),
+      currency: receipt.currency,
+      paymentMethod: receipt.paymentMethod.slice(0, 50),
+      subtotal: Math.max(0, Number(receipt.subtotal) || 0),
+      discounts: Math.max(0, Number(receipt.discounts) || 0),
+      tax: Math.max(0, Number(receipt.tax) || 0),
+      vat: Math.max(0, Number(receipt.vat) || 0),
+      deliveryCharges: Math.max(0, Number(receipt.deliveryCharges) || 0),
+      serviceCharges: Math.max(0, Number(receipt.serviceCharges) || 0),
+      totalAmount: Math.max(0, Number(receipt.totalAmount) || 0),
+      calculatedItemsTotal: Math.max(0, Number(receipt.calculatedItemsTotal) || 0),
+      reconciliationDelta: Number(receipt.reconciliationDelta) || 0,
+      ...(receipt.rawExtractedText
+        ? { rawExtractedText: receipt.rawExtractedText.slice(0, 15000) }
+        : {}),
+      imageHashes: receipt.imageHashes.slice(0, 10),
+      pageAssetIds: receipt.pageAssetIds.slice(0, 10),
+      linkedTransactionId: linkedTx.id.slice(0, 128),
+      items: receipt.items.slice(0, 150),
+      ...(receipt.notes ? { notes: receipt.notes.slice(0, 500) } : {}),
+      recordedBy: receipt.recordedBy,
+      recordedByName: receipt.recordedByName.slice(0, 100),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (isNew) {
+      batch.set(receiptRef, {
+        ...receiptPayload,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      batch.update(receiptRef, receiptPayload);
+    }
+
+    for (const asset of assets.slice(0, 5)) {
+      batch.set(doc(db, 'households', householdId, 'receiptAssets', asset.id), {
+        receiptId: receipt.id,
+        pageIndex: asset.pageIndex,
+        mimeType: asset.mimeType,
+        dataUrl: asset.dataUrl.slice(0, 750000),
+        sha256: asset.sha256.slice(0, 128),
+        createdBy: asset.createdBy,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    const txRef = doc(db, 'households', householdId, 'transactions', linkedTx.id);
+    const txPayload = {
+      title: linkedTx.title.slice(0, 140),
+      amount: Math.max(0, Number(linkedTx.amount) || 0),
+      type: linkedTx.type,
+      category: linkedTx.category.slice(0, 60),
+      ...(linkedTx.shoppingPlace ? { shoppingPlace: linkedTx.shoppingPlace } : {}),
+      receiptId: receipt.id,
+      date: linkedTx.date.slice(0, 32),
+      paymentMethod: linkedTx.paymentMethod.slice(0, 50),
+      ...(linkedTx.description ? { description: linkedTx.description.slice(0, 500) } : {}),
+      ...(linkedTx.receiptRef ? { receiptRef: linkedTx.receiptRef.slice(0, 300) } : {}),
+      recordedBy: linkedTx.recordedBy,
+      recordedByName: linkedTx.recordedByName.slice(0, 100),
+      auditTrail: (linkedTx.auditTrail || []).slice(0, 20),
+      updatedAt: serverTimestamp(),
+    };
+    if (isNew) {
+      batch.set(txRef, {
+        ...txPayload,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      const txSnap = await getDoc(txRef);
+      if (txSnap.exists()) {
+        batch.update(txRef, txPayload);
+      } else {
+        batch.set(txRef, {
+          ...txPayload,
+          createdAt: serverTimestamp(),
+        });
+      }
+    }
+
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function fetchReceiptAssetsCloud(
+  householdId: string,
+  assetIds: string[]
+): Promise<ReceiptImageAsset[]> {
+  const results: ReceiptImageAsset[] = [];
+  for (const assetId of assetIds.slice(0, 10)) {
+    const path = `households/${householdId}/receiptAssets/${assetId}`;
+    try {
+      const snap = await getDoc(doc(db, 'households', householdId, 'receiptAssets', assetId));
+      if (snap.exists()) {
+        const d = snap.data();
+        results.push({
+          id: snap.id,
+          receiptId: d.receiptId,
+          pageIndex: d.pageIndex ?? 0,
+          mimeType: d.mimeType || 'image/jpeg',
+          dataUrl: d.dataUrl,
+          sha256: d.sha256,
+          createdBy: d.createdBy,
+          createdAt: typeof d.createdAt === 'string' ? d.createdAt : new Date().toISOString(),
+        });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, path);
+    }
+  }
+  return results.sort((a, b) => a.pageIndex - b.pageIndex);
+}
+
+export async function replaceReceiptAssetCloud(
+  householdId: string,
+  asset: ReceiptImageAsset
+): Promise<void> {
+  const path = `households/${householdId}/receiptAssets/${asset.id}`;
+  try {
+    const ref = doc(db, 'households', householdId, 'receiptAssets', asset.id);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        pageIndex: asset.pageIndex,
+        mimeType: asset.mimeType,
+        dataUrl: asset.dataUrl.slice(0, 750000),
+        sha256: asset.sha256.slice(0, 128),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        receiptId: asset.receiptId,
+        pageIndex: asset.pageIndex,
+        mimeType: asset.mimeType,
+        dataUrl: asset.dataUrl.slice(0, 750000),
+        sha256: asset.sha256.slice(0, 128),
+        createdBy: asset.createdBy,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteReceiptBundleCloud(
+  householdId: string,
+  receipt: ReceiptRecord
+): Promise<void> {
+  const path = `households/${householdId}/receipts/${receipt.id}`;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'households', householdId, 'receipts', receipt.id));
+    for (const assetId of receipt.pageAssetIds || []) {
+      if (!assetId) continue;
+      batch.delete(doc(db, 'households', householdId, 'receiptAssets', assetId));
+    }
+    if (receipt.linkedTransactionId) {
+      const txRef = doc(db, 'households', householdId, 'transactions', receipt.linkedTransactionId);
+      const txSnap = await getDoc(txRef);
+      if (txSnap.exists()) {
+        batch.delete(txRef);
+      }
+    }
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }

@@ -1,5 +1,6 @@
 export type NavSection =
   | 'overview'
+  | 'catalogue'
   | 'inventory'
   | 'scanner'
   | 'shopping'
@@ -17,6 +18,152 @@ export type CurrencyCode = 'NGN' | 'USD' | 'GBP' | 'EUR';
 export type DateFormatOption = 'DD/MM/YYYY' | 'MM/DD/YYYY' | 'YYYY-MM-DD';
 export type ThemeMode = 'light' | 'dark';
 export type AccentColor = 'moss' | 'slate' | 'ochre' | 'plum';
+
+// LEVEL ONE: PLACE OF PURCHASE (Strictly independent from Product Categories)
+export type ShoppingPlace = 'MARKET' | 'SUPERMARKET';
+
+export const SHOPPING_PLACES: ReadonlyArray<{
+  id: ShoppingPlace;
+  label: string;
+  shortLabel: string;
+  description: string;
+}> = [
+  {
+    id: 'MARKET',
+    label: 'Market',
+    shortLabel: 'Market',
+    description: 'Traditional Nigerian markets, local foodstuff sellers, neighbourhood stalls & open markets.',
+  },
+  {
+    id: 'SUPERMARKET',
+    label: 'Supermarket',
+    shortLabel: 'Supermarket',
+    description: 'Supermarkets, grocery stores, modern retail chains & packaged-product retailers.',
+  },
+] as const;
+
+export const MEASUREMENT_UNITS = [
+  'kg',
+  'g',
+  'L',
+  'ml',
+  'pieces',
+  'packs',
+  'cartons',
+  'bottles',
+  'sachets',
+  'bags',
+  'dozens',
+  'crates',
+  'bunches',
+  'rolls',
+  'tins',
+  'tubes',
+] as const;
+
+export type MeasurementUnit = (typeof MEASUREMENT_UNITS)[number];
+
+export type ProductCategoryGroup =
+  | 'Food and Grocery'
+  | 'Drinks and Snacks'
+  | 'Household Products'
+  | 'Personal and Family Care';
+
+export interface ProductCategoryMeta {
+  name: string;
+  group: ProductCategoryGroup;
+  isDefault?: boolean;
+}
+
+// LEVEL TWO: PRODUCT CATEGORIES (Exact Part 1 Taxonomy — no Meat & Poultry category)
+export const DEFAULT_PRODUCT_CATEGORIES: ReadonlyArray<ProductCategoryMeta> = [
+  // Food and Grocery Categories
+  { name: 'Grains and Staples', group: 'Food and Grocery', isDefault: true },
+  { name: 'Rice and Pasta', group: 'Food and Grocery', isDefault: true },
+  { name: 'Beans and Legumes', group: 'Food and Grocery', isDefault: true },
+  { name: 'Flour and Baking Ingredients', group: 'Food and Grocery', isDefault: true },
+  { name: 'Tubers and Roots', group: 'Food and Grocery', isDefault: true },
+  { name: 'Vegetables', group: 'Food and Grocery', isDefault: true },
+  { name: 'Fruits', group: 'Food and Grocery', isDefault: true },
+  { name: 'Dairy and Eggs', group: 'Food and Grocery', isDefault: true },
+  { name: 'Cooking Oils', group: 'Food and Grocery', isDefault: true },
+  { name: 'Spices and Seasonings', group: 'Food and Grocery', isDefault: true },
+  { name: 'Canned and Packaged Foods', group: 'Food and Grocery', isDefault: true },
+  { name: 'Frozen Foods', group: 'Food and Grocery', isDefault: true },
+
+  // Drinks and Snacks
+  { name: 'Bottled and Sachet Water', group: 'Drinks and Snacks', isDefault: true },
+  { name: 'Soft Drinks', group: 'Drinks and Snacks', isDefault: true },
+  { name: 'Fruit Juices', group: 'Drinks and Snacks', isDefault: true },
+  { name: 'Malt Drinks', group: 'Drinks and Snacks', isDefault: true },
+  { name: 'Tea and Coffee', group: 'Drinks and Snacks', isDefault: true },
+  { name: 'Breakfast Beverages', group: 'Drinks and Snacks', isDefault: true },
+  { name: 'Snacks', group: 'Drinks and Snacks', isDefault: true },
+  { name: 'Biscuits and Sweets', group: 'Drinks and Snacks', isDefault: true },
+  { name: 'Cereals and Breakfast Foods', group: 'Drinks and Snacks', isDefault: true },
+
+  // Household Products
+  { name: 'Cleaning Supplies', group: 'Household Products', isDefault: true },
+  { name: 'Laundry Products', group: 'Household Products', isDefault: true },
+  { name: 'Kitchen Supplies', group: 'Household Products', isDefault: true },
+  { name: 'Paper Products', group: 'Household Products', isDefault: true },
+  { name: 'Household Essentials', group: 'Household Products', isDefault: true },
+  { name: 'Storage and Organisation', group: 'Household Products', isDefault: true },
+
+  // Personal and Family Care
+  { name: 'Personal Care', group: 'Personal and Family Care', isDefault: true },
+  { name: 'Toiletries', group: 'Personal and Family Care', isDefault: true },
+  { name: 'Hair Care', group: 'Personal and Family Care', isDefault: true },
+  { name: 'Oral Care', group: 'Personal and Family Care', isDefault: true },
+  { name: 'Baby Products', group: 'Personal and Family Care', isDefault: true },
+  { name: 'Healthcare Essentials', group: 'Personal and Family Care', isDefault: true },
+] as const;
+
+export const PRODUCT_CATEGORY_GROUPS: ReadonlyArray<ProductCategoryGroup> = [
+  'Food and Grocery',
+  'Drinks and Snacks',
+  'Household Products',
+  'Personal and Family Care',
+];
+
+export const KITCHEN_CATEGORIES = DEFAULT_PRODUCT_CATEGORIES.map((c) => c.name);
+
+export interface CustomCategoryRecord {
+  id: string;
+  name: string;
+  group: ProductCategoryGroup;
+  createdBy: string;
+  createdAt?: string;
+}
+
+export interface CatalogProduct {
+  id: string;
+  name: string;
+  category: string;
+  availablePlaces: ShoppingPlace[];
+  brand?: string;
+  defaultUnit: string;
+  alternativeNames?: string[];
+  imageUrl?: string;
+  estimatedPrice?: number;
+  isActive: boolean;
+  isCustom?: boolean;
+  createdBy?: string;
+  updatedAt?: string;
+}
+
+export interface LearnedProductMatch {
+  id: string;
+  rawText: string;
+  normalizedText: string;
+  productId?: string;
+  productName: string;
+  category: string;
+  shoppingPlace?: ShoppingPlace;
+  unit?: string;
+  useCount: number;
+  updatedAt?: string;
+}
 
 export interface MemberPermissions {
   viewInventory: boolean;
@@ -96,36 +243,18 @@ export interface HouseholdInvite {
   createdAt?: string;
 }
 
-export const KITCHEN_CATEGORIES = [
-  'Rice and grains',
-  'Pasta and noodles',
-  'Cooking oils',
-  'Seasonings and spices',
-  'Canned foods',
-  'Beverages',
-  'Dairy products',
-  'Bread and bakery',
-  'Fruits',
-  'Vegetables',
-  'Meat and fish',
-  'Snacks',
-  'Breakfast products',
-  'Cleaning supplies',
-  'Kitchen essentials',
-  'Other kitchen supplies',
-] as const;
-
 export const EXPENSE_CATEGORIES = [
   'Groceries',
-  'Food',
-  'Kitchen supplies',
-  'Cleaning supplies',
+  'Food & Dining',
+  'Kitchen Supplies',
+  'Cleaning & Laundry',
+  'Personal & Family Care',
   'Utilities',
   'Transportation',
   'Education',
   'Healthcare',
   'Maintenance',
-  'Household shopping',
+  'Household Shopping',
   'Other',
 ] as const;
 
@@ -147,8 +276,12 @@ export type InventoryStatus =
 
 export interface InventoryItem {
   id: string;
+  productId?: string;
   name: string;
+  brand?: string;
   category: string;
+  availablePlaces?: ShoppingPlace[];
+  preferredPlace?: ShoppingPlace;
   quantity: number;
   unit: string;
   minStockLevel: number;
@@ -160,6 +293,7 @@ export interface InventoryItem {
   imageUrl?: string;
   barcode?: string;
   notes?: string;
+  lastChangeReason?: string;
   updatedBy: string;
   updatedByName?: string;
   updatedAt?: string;
@@ -229,8 +363,11 @@ export type ShoppingStatus = 'pending' | 'purchased' | 'unavailable';
 
 export interface ShoppingListItem {
   id: string;
+  productId?: string;
   name: string;
+  brand?: string;
   category: string;
+  shoppingPlace: ShoppingPlace;
   imageUrl?: string;
   requiredQuantity: number;
   unit: string;
@@ -240,7 +377,7 @@ export interface ShoppingListItem {
   status: ShoppingStatus;
   addedBy: string;
   addedByName: string;
-  source: 'scanner' | 'inventory' | 'manual';
+  source: 'scanner' | 'inventory' | 'manual' | 'catalogue';
   inventoryItemId?: string;
   notes?: string;
   purchasedBy?: string;
@@ -261,6 +398,8 @@ export interface Transaction {
   amount: number;
   type: 'income' | 'expense';
   category: string;
+  shoppingPlace?: ShoppingPlace;
+  receiptId?: string;
   date: string;
   paymentMethod: string;
   description?: string;
@@ -270,6 +409,76 @@ export interface Transaction {
   recordedByName: string;
   auditTrail?: TransactionAudit[];
   createdAt?: string;
+}
+
+export type ReceiptDocumentKind =
+  | 'market_receipt'
+  | 'supermarket_receipt'
+  | 'general_expense'
+  | 'income_receipt'
+  | 'invoice'
+  | 'bank_transfer'
+  | 'other';
+
+export interface ReceiptLineItem {
+  id: string;
+  originalDescription: string;
+  productId?: string;
+  productName: string;
+  brand?: string;
+  quantity: number;
+  unit: string;
+  unitPrice: number;
+  totalPrice: number;
+  category: string;
+  shoppingPlace?: ShoppingPlace;
+  confidence: 'high' | 'medium' | 'low';
+  confidenceScore?: number;
+  syncToInventory?: boolean;
+}
+
+export interface ReceiptRecord {
+  id: string;
+  merchant: string;
+  receiptDate: string;
+  receiptTime?: string;
+  receiptNumber?: string;
+  transactionReference?: string;
+  documentKind: ReceiptDocumentKind;
+  transactionType: 'income' | 'expense';
+  shoppingPlace?: ShoppingPlace;
+  currency: CurrencyCode;
+  paymentMethod: string;
+  subtotal: number;
+  discounts: number;
+  tax: number;
+  vat: number;
+  deliveryCharges: number;
+  serviceCharges: number;
+  totalAmount: number;
+  calculatedItemsTotal: number;
+  reconciliationDelta: number;
+  rawExtractedText?: string;
+  imageHashes: string[];
+  pageAssetIds: string[];
+  linkedTransactionId?: string;
+  items: ReceiptLineItem[];
+  notes?: string;
+  recordedBy: string;
+  recordedByName: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface ReceiptImageAsset {
+  id: string;
+  receiptId: string;
+  pageIndex: number;
+  mimeType: string;
+  dataUrl: string;
+  sha256: string;
+  createdBy: string;
+  createdAt: string;
 }
 
 export interface Budget {

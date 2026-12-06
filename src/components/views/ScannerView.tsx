@@ -16,7 +16,6 @@ import {
 } from 'lucide-react';
 import { useHomeBase } from '../../context/HomeBaseContext';
 import {
-  KITCHEN_CATEGORIES,
   type ScanDetectedItem,
   type ScanPartialItem,
   type ScanSession,
@@ -42,6 +41,7 @@ export const ScannerView: React.FC = () => {
   const {
     inventory,
     scans,
+    productCategories,
     household,
     currentMember,
     recordScanSession,
@@ -76,7 +76,9 @@ export const ScannerView: React.FC = () => {
   const [activeScan, setActiveScan] = useState<ScanSession | null>(null);
   const [selectedMissingNames, setSelectedMissingNames] = useState<Set<string>>(new Set());
   const [manualCustomName, setManualCustomName] = useState('');
-  const [manualCustomCategory, setManualCustomCategory] = useState<string>(KITCHEN_CATEGORIES[0]);
+  const [manualCustomCategory, setManualCustomCategory] = useState<string>(
+    productCategories[0]?.name || 'Grains and Staples'
+  );
   const [manualCheckedIds, setManualCheckedIds] = useState<Set<string>>(new Set());
   const [confirming, setConfirming] = useState(false);
 
@@ -722,9 +724,9 @@ export const ScannerView: React.FC = () => {
                 onChange={(e) => setManualCustomCategory(e.target.value)}
                 className="rounded-2xl glass-input px-3.5 py-2 text-xs"
               >
-                {KITCHEN_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
+                {productCategories.map((c) => (
+                  <option key={c.name} value={c.name}>
+                    {c.name}
                   </option>
                 ))}
               </select>

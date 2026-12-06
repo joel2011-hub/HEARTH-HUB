@@ -29,7 +29,7 @@ function getGeminiClient(): GoogleGenAI | null {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '12mb' }));
+  app.use(express.json({ limit: '22mb' }));
 
   // Health check
   app.get('/api/health', (_req, res) => {
@@ -264,7 +264,7 @@ CRITICAL ACCURACY RULES:
 2. If the input is blurry, unreadable, or contains no financial transaction data, set canAnalyze to false and explain in cannotAnalyzeReason.
 3. Classify each transaction's type strictly as "income" (credits, salary, refunds received, allowances, deposits, business revenue) or "expense" (debits, receipts, POS purchases, bills, transfers out).
 4. Map category strictly to one of:
-   - Expenses: "Groceries", "Food", "Kitchen supplies", "Cleaning supplies", "Utilities", "Transportation", "Education", "Healthcare", "Maintenance", "Household shopping", "Other"
+   - Expenses: "Groceries", "Food & Dining", "Kitchen Supplies", "Cleaning & Laundry", "Personal & Family Care", "Utilities", "Transportation", "Education", "Healthcare", "Maintenance", "Household Shopping", "Other"
    - Income: "Salary & Wages", "Business Revenue", "Household Allowance", "Investments & Dividends", "Freelance & Consulting", "Other Income"
 5. Map paymentMethod to one of: "Bank Transfer", "Debit Card", "Cash", "Mobile Wallet", "Auto Debit".
 6. Format date strictly as YYYY-MM-DD (use ${defaultDate} if the document omits a date).`;
@@ -326,6 +326,193 @@ CRITICAL ACCURACY RULES:
       const message = err instanceof Error ? err.message : 'Receipt scan failed';
       return res.status(502).json({
         error: `Could not complete AI receipt scan (${message}). You can enter transactions manually below.`,
+        fallbackAvailable: true,
+      });
+    }
+  });
+
+  // Comprehensive Multi-Page Nigerian Household Receipt & Invoice Scanner (/api/scan-receipt)
+  app.post('/api/scan-receipt', async (req, res) => {
+    try {
+      const { images, rawText, currency, today, validCategories, learnedHints } = req.body ?? {};
+      const cleanText = typeof rawText === 'string' ? rawText.trim().slice(0, 12000) : '';
+
+      const safeImages: Array<{ imageBase64: string; mimeType: string }> = Array.isArray(images)
+        ? images
+            .slice(0, 5)
+            .filter(
+              (img): img is { imageBase64: string; mimeType: string } =>
+                Boolean(img) &&
+                typeof img.imageBase64 === 'string' &&
+                img.imageBase64.length >= 32 &&
+                img.imageBase64.length <= 6_000_000 &&
+                typeof img.mimeType === 'string' &&
+                ALLOWED_IMAGE_MIMES.has(img.mimeType)
+            )
+        : [];
+
+      if (safeImages.length === 0 && cleanText.length < 4) {
+        return res.status(400).json({
+          error: 'Upload up to 5 clear receipt photos or paste receipt/bank slip text to scan.',
+        });
+      }
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        return res.status(503).json({
+          error: 'AI receipt scanner is not configured on this server. You can review or enter receipt items manually below.',
+          fallbackAvailable: true,
+        });
+      }
+
+      const defaultDate =
+        typeof today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(today)
+          ? today
+          : new Date().toISOString().slice(0, 10);
+      const currencyHint = typeof currency === 'string' && currency.length <= 6 ? currency : 'NGN';
+
+      const allowedCategoriesList: string[] = Array.isArray(validCategories) && validCategories.length > 0
+        ? validCategories
+            .slice(0, 80)
+            .map((c: unknown) => String(c || '').trim())
+            .filter((c) => c && c.toLowerCase() !== 'market' && c.toLowerCase() !== 'supermarket' && !c.toLowerCase().includes('meat'))
+        : [
+            'Grains and Staples',
+            'Rice and Pasta',
+            'Beans and Legumes',
+            'Flour and Baking Ingredients',
+            'Tubers and Roots',
+            'Vegetables',
+            'Fruits',
+            'Dairy and Eggs',
+            'Cooking Oils',
+            'Spices and Seasonings',
+            'Canned and Packaged Foods',
+            'Frozen Foods',
+            'Bottled and Sachet Water',
+            'Soft Drinks',
+            'Fruit Juices',
+            'Malt Drinks',
+            'Tea and Coffee',
+            'Breakfast Beverages',
+            'Snacks',
+            'Biscuits and Sweets',
+            'Cereals and Breakfast Foods',
+            'Cleaning Supplies',
+            'Laundry Products',
+            'Kitchen Supplies',
+            'Paper Products',
+            'Household Essentials',
+            'Storage and Organisation',
+            'Personal Care',
+            'Toiletries',
+            'Hair Care',
+            'Oral Care',
+            'Baby Products',
+            'Healthcare Essentials',
+          ];
+
+      const learnedContext = Array.isArray(learnedHints) && learnedHints.length > 0
+        ? learnedHints
+            .slice(0, 40)
+            .map(
+              (h: { rawText?: string; productName?: string; category?: string }) =>
+                `- "${String(h.rawText || '').slice(0, 60)}" -> ${String(h.productName || '').slice(0, 60)} [${String(h.category || '').slice(0, 40)}]`
+            )
+            .join('\n')
+        : 'None provided yet.';
+
+      const systemInstruction = `You are HomeBase Nigeria Household Receipt & Financial Document Analyst.
+You inspect multi-page Nigerian supermarket receipts (e.g. Shoprite, Spar, Justrite, Ebeano, Bokku, Jendol, Hubmart, Addide, Market Square), traditional market receipts/foodstuff bills (Mile 12, Bodija, Oyingbo, Mushin, Wuse, local stalls), bank transfer slips, utility invoices, and income slips.
+
+CRITICAL CLASSIFICATION & ACCURACY RULES:
+1. TWO STRICTLY SEPARATE LEVELS:
+   - Level 1: shoppingPlace MUST ONLY be "MARKET", "SUPERMARKET", or "" (empty string if not a shopping receipt, e.g., electricity bill or salary slip).
+   - Level 2: item.category MUST strictly be one of the household Product Categories below (or "Needs Review" if unclear). NEVER return "Market", "Supermarket", or "Meat and Poultry" as an item category!
+2. Valid Level 2 Product Categories:
+   ${allowedCategoriesList.join(', ')}, Needs Review
+3. Allowed standardized measurement units: kg, g, L, ml, pieces, packs, cartons, bottles, sachets, bags, dozens, crates, bunches, rolls, tins, tubes.
+4. Preserve Nigerian terminology accurately (e.g., Oloyin/Honey beans, Atarodo, Tatashe, Garri, Semolina, Ofada rice, Titus/Crayfish, Indomie, Peak milk, Golden Penny, Devon King's, Ariel, Hypo).
+5. Combine consecutive pages of the same multi-page receipt into ONE unified items list without duplicating overlapping header/footer lines.
+6. NEVER hallucinate prices or items. If the image is unreadable or contains no receipt/financial data, set canAnalyze to false with a clear cannotAnalyzeReason.
+7. Extract subtotal, discounts, tax, vat, deliveryCharges, serviceCharges, and finalTotal accurately as numbers (use 0 when absent).
+8. Apply these household-learned receipt abbreviations when relevant:\n${learnedContext}`;
+
+      const promptText = `Analyze this household document (${safeImages.length} image page(s), currency: ${currencyHint}, default date: ${defaultDate}).${
+        cleanText ? `\n\nSupplied Document / Bank Slip Text:\n${cleanText}` : ''
+      }
+
+Return structured JSON with rawExtractedText, documentKind, transactionType, shoppingPlace, merchant, receiptDate, receiptTime, receiptNumber, transactionReference, paymentMethod, financial adjustments, finalTotal, and every itemized product line.`;
+
+      const parts: Array<{ inlineData: { mimeType: string; data: string } } | { text: string }> = [];
+      for (const img of safeImages) {
+        parts.push({
+          inlineData: {
+            mimeType: img.mimeType,
+            data: img.imageBase64,
+          },
+        });
+      }
+      parts.push({ text: promptText });
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: { parts },
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              canAnalyze: { type: Type.BOOLEAN },
+              cannotAnalyzeReason: { type: Type.STRING },
+              summary: { type: Type.STRING },
+              rawExtractedText: { type: Type.STRING },
+              documentKind: { type: Type.STRING },
+              transactionType: { type: Type.STRING },
+              shoppingPlace: { type: Type.STRING },
+              merchant: { type: Type.STRING },
+              receiptDate: { type: Type.STRING },
+              receiptTime: { type: Type.STRING },
+              receiptNumber: { type: Type.STRING },
+              transactionReference: { type: Type.STRING },
+              paymentMethod: { type: Type.STRING },
+              subtotal: { type: Type.NUMBER },
+              discounts: { type: Type.NUMBER },
+              tax: { type: Type.NUMBER },
+              vat: { type: Type.NUMBER },
+              deliveryCharges: { type: Type.NUMBER },
+              serviceCharges: { type: Type.NUMBER },
+              finalTotal: { type: Type.NUMBER },
+              items: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    originalDescription: { type: Type.STRING },
+                    productName: { type: Type.STRING },
+                    brand: { type: Type.STRING },
+                    quantity: { type: Type.NUMBER },
+                    unit: { type: Type.STRING },
+                    unitPrice: { type: Type.NUMBER },
+                    totalPrice: { type: Type.NUMBER },
+                    category: { type: Type.STRING },
+                    confidenceScore: { type: Type.NUMBER },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      const outText = (response.text ?? '{}').trim();
+      const parsed = JSON.parse(outText);
+      return res.json(parsed);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Receipt analysis failed';
+      return res.status(502).json({
+        error: `Could not complete AI receipt analysis (${message}). You can enter receipt details manually below.`,
         fallbackAvailable: true,
       });
     }

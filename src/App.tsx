@@ -10,6 +10,7 @@ import { WelcomeOnboarding } from './components/auth/WelcomeOnboarding';
 import { AppShell } from './components/layout/AppShell';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { BudgetView } from './components/views/BudgetView';
+import { CatalogueView } from './components/views/CatalogueView';
 import { FamilyView } from './components/views/FamilyView';
 import { InventoryView } from './components/views/InventoryView';
 import { NotificationsView } from './components/views/NotificationsView';
@@ -74,6 +75,8 @@ const HomeBaseRouter: React.FC = () => {
   const renderView = () => {
     if (isStaff) {
       switch (activeView) {
+        case 'catalogue':
+          return <CatalogueView />;
         case 'scanner':
           return <ScannerView />;
         case 'shopping':
@@ -87,6 +90,8 @@ const HomeBaseRouter: React.FC = () => {
     }
 
     switch (activeView) {
+      case 'catalogue':
+        return <CatalogueView />;
       case 'inventory':
         return <InventoryView />;
       case 'scanner':

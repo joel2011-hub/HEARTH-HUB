@@ -157,11 +157,62 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    function isValidInventoryItem(data) {
-      return data.keys().hasAll(['name', 'category', 'quantity', 'unit', 'minStockLevel', 'purchasePrice', 'estimatedValue', 'status', 'updatedBy', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['name', 'category', 'quantity', 'unit', 'minStockLevel', 'purchasePrice', 'estimatedValue', 'purchaseDate', 'expiryDate', 'status', 'imageUrl', 'barcode', 'notes', 'updatedBy', 'updatedByName', 'createdAt', 'updatedAt']) &&
+    function isValidCustomCategory(data) {
+      return data.keys().hasAll(['name', 'group', 'createdBy', 'createdAt']) &&
+        data.keys().hasOnly(['name', 'group', 'createdBy', 'createdAt']) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+        !(data.name.lower() in ['market', 'supermarket', 'meat and poultry', 'meat & poultry']) &&
+        data.group in ['Food and Grocery', 'Drinks and Snacks', 'Household Products', 'Personal and Family Care'] &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCatalogProduct(data) {
+      return data.keys().hasAll(['id', 'name', 'category', 'availablePlaces', 'defaultUnit', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'category', 'availablePlaces', 'brand', 'defaultUnit', 'alternativeNames', 'imageUrl', 'estimatedPrice', 'isActive', 'isCustom', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        !(data.category.lower() in ['market', 'supermarket', 'meat and poultry']) &&
+        data.availablePlaces is list && data.availablePlaces.size() >= 1 && data.availablePlaces.size() <= 2 &&
+        data.availablePlaces[0] in ['MARKET', 'SUPERMARKET'] &&
+        (!('brand' in data) || (data.brand is string && data.brand.size() <= 100)) &&
+        data.defaultUnit is string && data.defaultUnit.size() >= 1 && data.defaultUnit.size() <= 30 &&
+        (!('alternativeNames' in data) || (data.alternativeNames is list && data.alternativeNames.size() <= 20 && (data.alternativeNames.size() == 0 || (data.alternativeNames[0] is string && data.alternativeNames[0].size() <= 80)))) &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
+        (!('estimatedPrice' in data) || (data.estimatedPrice is number && data.estimatedPrice >= 0)) &&
+        data.isActive is bool &&
+        (!('isCustom' in data) || data.isCustom is bool) &&
+        (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLearnedMatch(data) {
+      return data.keys().hasAll(['rawText', 'normalizedText', 'productName', 'category', 'useCount', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['rawText', 'normalizedText', 'productId', 'productName', 'category', 'shoppingPlace', 'unit', 'useCount', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.rawText is string && data.rawText.size() >= 1 && data.rawText.size() <= 160 &&
+        data.normalizedText is string && data.normalizedText.size() >= 1 && data.normalizedText.size() <= 160 &&
+        (!('productId' in data) || (data.productId is string && data.productId.size() <= 128)) &&
+        data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        (!('shoppingPlace' in data) || data.shoppingPlace in ['MARKET', 'SUPERMARKET']) &&
+        (!('unit' in data) || (data.unit is string && data.unit.size() <= 30)) &&
+        data.useCount is number && data.useCount >= 1 &&
+        data.updatedBy is string && data.updatedBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInventoryItem(data) {
+      return data.keys().hasAll(['name', 'category', 'quantity', 'unit', 'minStockLevel', 'purchasePrice', 'estimatedValue', 'status', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['productId', 'name', 'brand', 'category', 'availablePlaces', 'preferredPlace', 'quantity', 'unit', 'minStockLevel', 'purchasePrice', 'estimatedValue', 'purchaseDate', 'expiryDate', 'status', 'imageUrl', 'barcode', 'notes', 'lastChangeReason', 'updatedBy', 'updatedByName', 'createdAt', 'updatedAt']) &&
+        (!('productId' in data) || (data.productId is string && data.productId.size() <= 128)) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        (!('brand' in data) || (data.brand is string && data.brand.size() <= 100)) &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        (!('availablePlaces' in data) || (data.availablePlaces is list && data.availablePlaces.size() <= 2 && (data.availablePlaces.size() == 0 || data.availablePlaces[0] in ['MARKET', 'SUPERMARKET']))) &&
+        (!('preferredPlace' in data) || data.preferredPlace in ['MARKET', 'SUPERMARKET']) &&
         data.quantity is number && data.quantity >= 0 &&
         data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
         data.minStockLevel is number && data.minStockLevel >= 0 &&
@@ -173,6 +224,7 @@ service cloud.firestore {
         (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
         (!('barcode' in data) || (data.barcode is string && data.barcode.size() <= 64)) &&
         (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('lastChangeReason' in data) || (data.lastChangeReason is string && data.lastChangeReason.size() <= 120)) &&
         data.updatedBy is string && data.updatedBy.size() <= 128 &&
         (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 100)) &&
         data.createdAt is timestamp &&
@@ -214,9 +266,12 @@ service cloud.firestore {
 
     function isValidShoppingItem(data) {
       return data.keys().hasAll(['name', 'category', 'requiredQuantity', 'unit', 'estimatedPrice', 'priority', 'status', 'addedBy', 'addedByName', 'source', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['name', 'category', 'imageUrl', 'requiredQuantity', 'unit', 'estimatedPrice', 'actualPrice', 'priority', 'status', 'addedBy', 'addedByName', 'source', 'inventoryItemId', 'notes', 'purchasedBy', 'purchasedAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['productId', 'name', 'brand', 'category', 'shoppingPlace', 'imageUrl', 'requiredQuantity', 'unit', 'estimatedPrice', 'actualPrice', 'priority', 'status', 'addedBy', 'addedByName', 'source', 'inventoryItemId', 'notes', 'purchasedBy', 'purchasedAt', 'createdAt', 'updatedAt']) &&
+        (!('productId' in data) || (data.productId is string && data.productId.size() <= 128)) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        (!('brand' in data) || (data.brand is string && data.brand.size() <= 100)) &&
         data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        (!('shoppingPlace' in data) || data.shoppingPlace in ['MARKET', 'SUPERMARKET']) &&
         (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
         data.requiredQuantity is number && data.requiredQuantity > 0 &&
         data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
@@ -226,7 +281,7 @@ service cloud.firestore {
         data.status in ['pending', 'purchased', 'unavailable'] &&
         data.addedBy is string && data.addedBy.size() <= 128 &&
         data.addedByName is string && data.addedByName.size() <= 100 &&
-        data.source in ['scanner', 'inventory', 'manual'] &&
+        data.source in ['scanner', 'inventory', 'manual', 'catalogue'] &&
         (!('inventoryItemId' in data) || (data.inventoryItemId is string && data.inventoryItemId.size() <= 128)) &&
         (!('notes' in data) || (data.notes is string && data.notes.size() <= 400)) &&
         (!('purchasedBy' in data) || (data.purchasedBy is string && data.purchasedBy.size() <= 128)) &&
@@ -237,11 +292,13 @@ service cloud.firestore {
 
     function isValidTransaction(data) {
       return data.keys().hasAll(['title', 'amount', 'type', 'category', 'date', 'paymentMethod', 'recordedBy', 'recordedByName', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['title', 'amount', 'type', 'category', 'date', 'paymentMethod', 'description', 'receiptRef', 'relatedShoppingItemId', 'recordedBy', 'recordedByName', 'auditTrail', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'amount', 'type', 'category', 'shoppingPlace', 'receiptId', 'date', 'paymentMethod', 'description', 'receiptRef', 'relatedShoppingItemId', 'recordedBy', 'recordedByName', 'auditTrail', 'createdAt', 'updatedAt']) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
         data.amount is number && data.amount >= 0 &&
         data.type in ['income', 'expense'] &&
         data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        (!('shoppingPlace' in data) || data.shoppingPlace in ['MARKET', 'SUPERMARKET']) &&
+        (!('receiptId' in data) || (data.receiptId is string && data.receiptId.size() <= 128)) &&
         data.date is string && data.date.size() >= 4 && data.date.size() <= 32 &&
         data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 50 &&
         (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
@@ -250,6 +307,55 @@ service cloud.firestore {
         data.recordedBy is string && data.recordedBy.size() <= 128 &&
         data.recordedByName is string && data.recordedByName.size() <= 100 &&
         (!('auditTrail' in data) || (data.auditTrail is list && data.auditTrail.size() <= 20)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReceiptRecord(data) {
+      return data.keys().hasAll(['merchant', 'receiptDate', 'documentKind', 'transactionType', 'currency', 'paymentMethod', 'totalAmount', 'calculatedItemsTotal', 'reconciliationDelta', 'imageHashes', 'pageAssetIds', 'items', 'recordedBy', 'recordedByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['merchant', 'receiptDate', 'receiptTime', 'receiptNumber', 'transactionReference', 'documentKind', 'transactionType', 'shoppingPlace', 'currency', 'paymentMethod', 'subtotal', 'discounts', 'tax', 'vat', 'deliveryCharges', 'serviceCharges', 'totalAmount', 'calculatedItemsTotal', 'reconciliationDelta', 'rawExtractedText', 'imageHashes', 'pageAssetIds', 'linkedTransactionId', 'items', 'notes', 'recordedBy', 'recordedByName', 'createdAt', 'updatedAt']) &&
+        data.merchant is string && data.merchant.size() >= 1 && data.merchant.size() <= 140 &&
+        data.receiptDate is string && data.receiptDate.size() >= 4 && data.receiptDate.size() <= 32 &&
+        (!('receiptTime' in data) || (data.receiptTime is string && data.receiptTime.size() <= 20)) &&
+        (!('receiptNumber' in data) || (data.receiptNumber is string && data.receiptNumber.size() <= 80)) &&
+        (!('transactionReference' in data) || (data.transactionReference is string && data.transactionReference.size() <= 120)) &&
+        data.documentKind in ['market_receipt', 'supermarket_receipt', 'general_expense', 'income_receipt', 'invoice', 'bank_transfer', 'other'] &&
+        data.transactionType in ['income', 'expense'] &&
+        (!('shoppingPlace' in data) || data.shoppingPlace in ['MARKET', 'SUPERMARKET']) &&
+        data.currency in ['NGN', 'USD', 'GBP', 'EUR'] &&
+        data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 50 &&
+        (!('subtotal' in data) || (data.subtotal is number && data.subtotal >= 0)) &&
+        (!('discounts' in data) || (data.discounts is number && data.discounts >= 0)) &&
+        (!('tax' in data) || (data.tax is number && data.tax >= 0)) &&
+        (!('vat' in data) || (data.vat is number && data.vat >= 0)) &&
+        (!('deliveryCharges' in data) || (data.deliveryCharges is number && data.deliveryCharges >= 0)) &&
+        (!('serviceCharges' in data) || (data.serviceCharges is number && data.serviceCharges >= 0)) &&
+        data.totalAmount is number && data.totalAmount >= 0 &&
+        data.calculatedItemsTotal is number && data.calculatedItemsTotal >= 0 &&
+        data.reconciliationDelta is number &&
+        (!('rawExtractedText' in data) || (data.rawExtractedText is string && data.rawExtractedText.size() <= 15000)) &&
+        data.imageHashes is list && data.imageHashes.size() <= 10 &&
+        (data.imageHashes.size() == 0 || (data.imageHashes[0] is string && data.imageHashes[0].size() <= 128)) &&
+        data.pageAssetIds is list && data.pageAssetIds.size() <= 10 &&
+        (data.pageAssetIds.size() == 0 || (data.pageAssetIds[0] is string && data.pageAssetIds[0].size() <= 128)) &&
+        (!('linkedTransactionId' in data) || (data.linkedTransactionId is string && data.linkedTransactionId.size() <= 128)) &&
+        data.items is list && data.items.size() <= 150 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        data.recordedBy is string && data.recordedBy.size() <= 128 &&
+        data.recordedByName is string && data.recordedByName.size() <= 100 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReceiptImageAsset(data) {
+      return data.keys().hasAll(['receiptId', 'pageIndex', 'mimeType', 'dataUrl', 'sha256', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['receiptId', 'pageIndex', 'mimeType', 'dataUrl', 'sha256', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.receiptId) &&
+        data.pageIndex is number && data.pageIndex >= 0 && data.pageIndex <= 20 &&
+        data.mimeType in ['image/jpeg', 'image/png', 'image/webp'] &&
+        data.dataUrl is string && data.dataUrl.size() >= 16 && data.dataUrl.size() <= 750000 &&
+        data.sha256 is string && data.sha256.size() <= 128 &&
+        data.createdBy is string && data.createdBy.size() <= 128 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -427,6 +533,39 @@ service cloud.firestore {
         );
       }
 
+      // Custom Level 2 Product Categories (Admins write; all active members read)
+      match /categories/{categoryId} {
+        allow get: if isValidId(householdId) && isValidId(categoryId) && isActiveMember(householdId);
+        allow list: if isActiveMember(householdId);
+        allow create: if isValidId(householdId) && isValidId(categoryId) &&
+          isHouseholdAdmin(householdId) &&
+          isValidCustomCategory(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(householdId) && isValidId(categoryId) && isHouseholdAdmin(householdId);
+      }
+
+      // Unified Market & Supermarket Product Catalogue Overrides / Custom Products
+      match /catalogProducts/{productId} {
+        allow get: if isValidId(householdId) && isValidId(productId) && isActiveMember(householdId);
+        allow list: if isActiveMember(householdId);
+        allow create: if isValidId(householdId) && isValidId(productId) &&
+          isNonStaff(householdId) &&
+          isValidCatalogProduct(incoming()) &&
+          incoming().id == productId &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(householdId) && isValidId(productId) &&
+          isHouseholdAdmin(householdId) &&
+          isValidCatalogProduct(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'availablePlaces', 'brand', 'defaultUnit', 'alternativeNames', 'imageUrl', 'estimatedPrice', 'isActive', 'updatedAt']);
+        allow delete: if isValidId(householdId) && isValidId(productId) && isHouseholdAdmin(householdId);
+      }
+
       // Kitchen Inventory
       match /inventory/{itemId} {
         allow get: if isValidId(householdId) && isValidId(itemId) && isActiveMember(householdId);
@@ -442,9 +581,9 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           incoming().updatedBy == request.auth.uid && (
             (hasMemberPerm(householdId, 'editInventory') &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'quantity', 'unit', 'minStockLevel', 'purchasePrice', 'estimatedValue', 'purchaseDate', 'expiryDate', 'status', 'imageUrl', 'barcode', 'notes', 'updatedBy', 'updatedByName', 'updatedAt'])) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['productId', 'name', 'brand', 'category', 'availablePlaces', 'preferredPlace', 'quantity', 'unit', 'minStockLevel', 'purchasePrice', 'estimatedValue', 'purchaseDate', 'expiryDate', 'status', 'imageUrl', 'barcode', 'notes', 'lastChangeReason', 'updatedBy', 'updatedByName', 'updatedAt'])) ||
             (isStaff(householdId) && incoming().status == 'out_of_stock' && incoming().quantity == 0 &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'status', 'updatedBy', 'updatedByName', 'updatedAt']))
+              incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'status', 'lastChangeReason', 'updatedBy', 'updatedByName', 'updatedAt']))
           );
         allow delete: if isValidId(householdId) && isValidId(itemId) && hasMemberPerm(householdId, 'editInventory');
       }
@@ -482,7 +621,7 @@ service cloud.firestore {
         allow delete: if isValidId(householdId) && isValidId(scanId) && isHouseholdAdmin(householdId);
       }
 
-      // Shopping List
+      // Shopping List (Segmented by Market / Supermarket)
       match /shoppingList/{itemId} {
         allow get: if isValidId(householdId) && isValidId(itemId) && isActiveMember(householdId);
         allow list: if isActiveMember(householdId);
@@ -498,9 +637,9 @@ service cloud.firestore {
           incoming().addedBy == existing().addedBy &&
           incoming().updatedAt == request.time && (
             (hasMemberPerm(householdId, 'manageShopping') &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'imageUrl', 'requiredQuantity', 'unit', 'estimatedPrice', 'actualPrice', 'priority', 'status', 'notes', 'purchasedBy', 'purchasedAt', 'updatedAt'])) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['productId', 'name', 'brand', 'category', 'shoppingPlace', 'imageUrl', 'requiredQuantity', 'unit', 'estimatedPrice', 'actualPrice', 'priority', 'status', 'notes', 'purchasedBy', 'purchasedAt', 'updatedAt'])) ||
             (isStaff(householdId) && existing().status == 'pending' && incoming().status == 'pending' &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['requiredQuantity', 'priority', 'notes', 'updatedAt']))
+              incoming().diff(existing()).affectedKeys().hasOnly(['shoppingPlace', 'requiredQuantity', 'priority', 'notes', 'updatedAt']))
           );
         allow delete: if isValidId(householdId) && isValidId(itemId) && hasMemberPerm(householdId, 'manageShopping');
       }
@@ -520,8 +659,66 @@ service cloud.firestore {
           incoming().recordedBy == existing().recordedBy &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'amount', 'type', 'category', 'date', 'paymentMethod', 'description', 'receiptRef', 'auditTrail', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'amount', 'type', 'category', 'shoppingPlace', 'receiptId', 'date', 'paymentMethod', 'description', 'receiptRef', 'auditTrail', 'updatedAt']);
         allow delete: if isValidId(householdId) && isValidId(txId) && isHouseholdAdmin(householdId);
+      }
+
+      // Scanned Receipt Records (Strict Non-Staff Financial Firewall)
+      match /receipts/{receiptId} {
+        allow get: if isValidId(householdId) && isValidId(receiptId) && hasMemberPerm(householdId, 'viewBudgets');
+        allow list: if hasMemberPerm(householdId, 'viewBudgets');
+        allow create: if isValidId(householdId) && isValidId(receiptId) &&
+          hasMemberPerm(householdId, 'recordExpenses') &&
+          isValidReceiptRecord(incoming()) &&
+          incoming().recordedBy == request.auth.uid &&
+          incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(householdId) && isValidId(receiptId) &&
+          hasMemberPerm(householdId, 'recordExpenses') &&
+          isValidReceiptRecord(incoming()) &&
+          incoming().recordedBy == existing().recordedBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['merchant', 'receiptDate', 'receiptTime', 'receiptNumber', 'transactionReference', 'documentKind', 'transactionType', 'shoppingPlace', 'currency', 'paymentMethod', 'subtotal', 'discounts', 'tax', 'vat', 'deliveryCharges', 'serviceCharges', 'totalAmount', 'calculatedItemsTotal', 'reconciliationDelta', 'rawExtractedText', 'imageHashes', 'pageAssetIds', 'linkedTransactionId', 'items', 'notes', 'updatedAt']);
+        allow delete: if isValidId(householdId) && isValidId(receiptId) && isHouseholdAdmin(householdId);
+      }
+
+      // Compressed Receipt Page Image Assets (Strict Non-Staff Financial Firewall)
+      match /receiptAssets/{assetId} {
+        allow get: if isValidId(householdId) && isValidId(assetId) && hasMemberPerm(householdId, 'viewBudgets');
+        allow list: if hasMemberPerm(householdId, 'viewBudgets') && resource.data.createdBy is string;
+        allow create: if isValidId(householdId) && isValidId(assetId) &&
+          hasMemberPerm(householdId, 'recordExpenses') &&
+          isValidReceiptImageAsset(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(householdId) && isValidId(assetId) &&
+          hasMemberPerm(householdId, 'recordExpenses') &&
+          isValidReceiptImageAsset(incoming()) &&
+          incoming().receiptId == existing().receiptId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['dataUrl', 'mimeType', 'sha256', 'pageIndex', 'updatedAt']);
+        allow delete: if isValidId(householdId) && isValidId(assetId) && isHouseholdAdmin(householdId);
+      }
+
+      // Household Learned Receipt Product Matches (Non-Staff Only)
+      match /learnedMatches/{matchId} {
+        allow get: if isValidId(householdId) && isValidId(matchId) && hasMemberPerm(householdId, 'viewBudgets');
+        allow list: if hasMemberPerm(householdId, 'viewBudgets');
+        allow create: if isValidId(householdId) && isValidId(matchId) &&
+          hasMemberPerm(householdId, 'recordExpenses') &&
+          isValidLearnedMatch(incoming()) &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(householdId) && isValidId(matchId) &&
+          hasMemberPerm(householdId, 'recordExpenses') &&
+          isValidLearnedMatch(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['productId', 'productName', 'category', 'shoppingPlace', 'unit', 'useCount', 'updatedBy', 'updatedAt']);
+        allow delete: if isValidId(householdId) && isValidId(matchId) && isHouseholdAdmin(householdId);
       }
 
       match /budgets/{budgetId} {
